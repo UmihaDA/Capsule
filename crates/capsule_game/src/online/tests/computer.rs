@@ -1,8 +1,8 @@
 //! A computer whose player goes through the menus, without being drawn nor heard.
 
 use std::collections::BTreeMap;
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -22,7 +22,7 @@ use crate::input::{ControlPorts, ControlState};
 use crate::online::{OnlineDesk, RoomEnd, RoomNotice, RoomOrigin, RoomStart, SharedPlay};
 use crate::screen::ScreenView;
 use crate::settings::{OnlineSettings, UserFolder};
-use crate::tested_discs::library_among;
+use crate::tested_discs::{discs, library_among};
 use crate::tested_graphics::{drawn, painter};
 
 /// The screen where they do, and the part of the save where it keeps what the player has chosen.
@@ -108,8 +108,33 @@ impl ComputerStart<'_> {
         library.unwrap_or_else(|error| panic!("{error:?}"))
     }
 
+    /// Only unchanged content is shared. Each computer keeps its own saves, session and controls.
+    pub fn initial_setup(&self) -> SessionSetup {
+        type Library = OnceLock<Arc<ContentLibrary>>;
+        static INITIAL: OnceLock<BTreeMap<PathBuf, [Library; 2]>> = OnceLock::new();
+        let initial = INITIAL.get_or_init(|| {
+            discs()
+                .into_iter()
+                .map(|disc| (disc, Default::default()))
+                .collect()
+        });
+        let language = match self.languages {
+            ["fr"] => 0,
+            ["en"] => 1,
+            _ => return self.setup(self.library()),
+        };
+        if self.modifications.is_empty()
+            && let Some(libraries) = initial.get(self.disc)
+        {
+            let library = libraries[language].get_or_init(|| Arc::new(self.library()));
+            return self.setup(Arc::clone(library));
+        }
+        self.setup(self.library())
+    }
+
     /// What the game of the player starts with, on the screen where the players meet.
-    pub fn setup(&self, library: ContentLibrary) -> SessionSetup {
+    pub fn setup(&self, library: impl Into<Arc<ContentLibrary>>) -> SessionSetup {
+        let library = library.into();
         SessionSetup {
             battle: BattleSetup::first(&library).expect("a battle"),
             first: FirstActivity::screen(SCREEN.parse().expect("a valid name")),
@@ -119,7 +144,7 @@ impl ComputerStart<'_> {
             threads: self.threads,
             window: self.window,
             shared: None,
-            library: Arc::new(library),
+            library,
         }
     }
 
@@ -161,7 +186,7 @@ impl ComputerStart<'_> {
 
     /// Turns the computer on.
     pub fn turned_on(&self) -> Computer {
-        self.with(self.library())
+        self.with_setup(self.initial_setup())
     }
 }
 
