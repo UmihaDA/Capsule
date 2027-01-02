@@ -568,7 +568,7 @@ dependencies = [
 
 [[package]]
 name = "capsule_audio"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "capsule_disc",
  "cpal",
@@ -581,7 +581,7 @@ dependencies = [
 
 [[package]]
 name = "capsule_authoring"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "capsule_content",
  "thiserror 2.0.21",
@@ -591,7 +591,7 @@ dependencies = [
 
 [[package]]
 name = "capsule_content"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "capsule_disc",
  "capsule_model",
@@ -626,7 +626,7 @@ dependencies = [
 
 [[package]]
 name = "capsule_disc"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "encoding_rs",
  "miniz_oxide 0.9.1",
@@ -643,7 +643,7 @@ dependencies = [
 
 [[package]]
 name = "capsule_film"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "capsule_disc",
  "thiserror 2.0.21",
@@ -651,7 +651,7 @@ dependencies = [
 
 [[package]]
 name = "capsule_game"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "capsule_audio",
@@ -707,7 +707,7 @@ dependencies = [
 
 [[package]]
 name = "capsule_meeting"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "iroh-relay",
@@ -718,7 +718,7 @@ dependencies = [
 
 [[package]]
 name = "capsule_model"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ab_glyph",
  "capsule_disc",
@@ -742,7 +742,7 @@ dependencies = [
 
 [[package]]
 name = "capsule_modelling"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "capsule_model",
  "glam 0.34.4",
@@ -753,7 +753,7 @@ dependencies = [
 
 [[package]]
 name = "capsule_network"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "argon2",
  "capsule_meeting",
@@ -775,7 +775,7 @@ dependencies = [
 
 [[package]]
 name = "capsule_rehearsal"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "capsule_content",
  "capsule_screen",
@@ -787,7 +787,7 @@ dependencies = [
 
 [[package]]
 name = "capsule_render"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bytemuck",
  "capsule_model",
@@ -801,7 +801,7 @@ dependencies = [
 
 [[package]]
 name = "capsule_screen"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "capsule_content",
  "capsule_model",
@@ -825,7 +825,7 @@ dependencies = [
 
 [[package]]
 name = "capsule_script"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "capsule_content",
  "libm",
@@ -837,7 +837,7 @@ dependencies = [
 
 [[package]]
 name = "capsule_server"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "capsule_meeting",
@@ -859,7 +859,7 @@ dependencies = [
 
 [[package]]
 name = "capsule_simulation"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "capsule_content",
  "capsule_model",
@@ -878,7 +878,7 @@ dependencies = [
 
 [[package]]
 name = "capsule_update"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "capsule_network",
  "iroh",
