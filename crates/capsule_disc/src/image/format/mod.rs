@@ -10,4 +10,4 @@ mod rvz_format;
 mod storage;
 
 pub(super) use image_reader::ImageReader;
-pub(super) use storage::Storage;
+pub(super) use storage::{Storage, length, read_at};

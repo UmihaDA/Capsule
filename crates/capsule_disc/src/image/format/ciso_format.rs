@@ -10,6 +10,8 @@ const BLOCK_SIZE_FIELD: usize = 4;
 /// Position of the bytes that tell which blocks are stored.
 const MAP_OFFSET: usize = 8;
 const STORED: u8 = 1;
+/// Logical size of a standard GameCube disc, before block alignment.
+const GAMECUBE_DISC_BYTES: u64 = 1_459_978_240;
 
 /// An image without its empty blocks.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,7 +49,10 @@ impl CisoFormat {
 
 impl BlockFormat for CisoFormat {
     fn size(&self) -> Option<u64> {
-        None
+        // CISO omits the original length. Only infer it when the last stored block agrees.
+        let last = self.block(GAMECUBE_DISC_BYTES - 1)?;
+        let stored = self.blocks.iter().rposition(Option::is_some)?;
+        (self.block_size <= GAMECUBE_DISC_BYTES && stored == last.index).then_some(GAMECUBE_DISC_BYTES)
     }
 
     fn block(&self, offset: u64) -> Option<Block> {
@@ -60,5 +65,26 @@ impl BlockFormat for CisoFormat {
             Some(place) => read_at(storage, place, self.block_size),
             None => Ok(vec![0; self.block_size as usize]),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_map_ending_in_the_last_gamecube_block_has_a_known_length() {
+        let block_size = 2 * 1024 * 1024;
+        let blocks = GAMECUBE_DISC_BYTES.div_ceil(block_size) as usize;
+        let mut format = CisoFormat {
+            block_size,
+            blocks: vec![None; blocks + 1],
+        };
+        format.blocks[0] = Some(HEADER_SIZE);
+        assert_eq!(format.size(), None);
+        format.blocks[blocks - 1] = Some(HEADER_SIZE + block_size);
+        assert_eq!(format.size(), Some(GAMECUBE_DISC_BYTES));
+        format.blocks[blocks] = Some(HEADER_SIZE + block_size * 2);
+        assert_eq!(format.size(), None);
     }
 }

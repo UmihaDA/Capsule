@@ -1,49 +1,61 @@
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-use super::format::{ImageReader, Storage};
-use super::{DiscFile, DiscImageError};
+use sha1::{Digest as _, Sha1};
+
+use super::disc_reader::DiscReader;
+use super::format::{ImageReader, Storage, length, read_at};
+use super::{DiscFile, DiscImageError, DiscLimits, source};
 use crate::bytes::ByteView;
 
-const HEADER_SIZE: usize = 0x440;
-const GAME_ID_LENGTH: usize = 6;
-const MAGIC_OFFSET: usize = 0x1c;
-const MAGIC: u32 = 0xc233_9f3d;
+pub(super) const HEADER_SIZE: usize = 0x440;
+pub(super) const GAME_ID_LENGTH: usize = 6;
+pub(super) const MAGIC_OFFSET: usize = 0x1c;
+pub(super) const MAGIC: u32 = 0xc233_9f3d;
 const EXECUTABLE_OFFSET_FIELD: usize = 0x420;
-const FILE_TABLE_OFFSET_FIELD: usize = 0x424;
-const FILE_TABLE_SIZE_FIELD: usize = 0x428;
+pub(super) const FILE_TABLE_OFFSET_FIELD: usize = 0x424;
+pub(super) const FILE_TABLE_SIZE_FIELD: usize = 0x428;
 
 const FILE_ENTRY_SIZE: usize = 12;
 const FILE_ENTRY_NAME_MASK: u32 = 0x00ff_ffff;
-const FILE_ENTRY_KIND_SHIFT: u32 = 24;
+pub(super) const FILE_ENTRY_KIND_SHIFT: u32 = 24;
 const FILE_ENTRY_OFFSET_FIELD: usize = 4;
 const FILE_ENTRY_SIZE_FIELD: usize = 8;
+const CHECKSUM_CHUNK_BYTES: u64 = 1024 * 1024;
+const HEX_DIGITS_PER_BYTE: usize = 2;
 
 /// The player's own disc image, opened for reading only.
 #[derive(Debug)]
 pub struct DiscImage {
     path: PathBuf,
-    content: Mutex<ImageReader>,
+    content: Mutex<DiscReader>,
     game_id: String,
     executable_offset: u64,
     files: Vec<DiscFile>,
 }
 
 impl DiscImage {
-    /// Opens an image, whatever its format is, and reads its file table.
+    /// Opens an image, nested ZIP or 7z archives, an extracted disc folder or its `sys/boot.bin`.
+    /// Paths returned in [DiscImageError::MultipleDiscs] select one archived disc directly.
     ///
     /// # Errors
-    /// Fails when the file cannot be read, is not a GameCube disc or lacks a part of the disc.
+    /// Fails if the source cannot be read as a single GameCube disc within the default limits.
     pub fn open(path: &Path) -> Result<Self, DiscImageError> {
-        let file = File::open(path).map_err(|source| DiscImageError::Open {
-            path: path.to_owned(),
-            source,
-        })?;
-        Self::read_from(Box::new(file), path)
+        Self::open_with_limits(path, DiscLimits::default())
     }
 
-    fn read_from(storage: Box<dyn Storage>, path: &Path) -> Result<Self, DiscImageError> {
+    /// Opens a disc with custom limits for directory scans and archive decompression.
+    ///
+    /// # Errors
+    /// Fails if the source cannot be read as a single GameCube disc within the given limits.
+    pub fn open_with_limits(path: &Path, limits: DiscLimits) -> Result<Self, DiscImageError> {
+        source::open(path, limits)
+    }
+
+    pub(super) fn read_from(storage: Box<dyn Storage>, path: &Path) -> Result<Self, DiscImageError> {
         let foreign = || DiscImageError::NotAGameCubeDisc {
             path: path.to_owned(),
         };
@@ -55,10 +67,7 @@ impl DiscImage {
         let mut content = ImageReader::open(storage).map_err(or_foreign)?;
         let header_bytes = content.read(0, HEADER_SIZE as u64).map_err(or_foreign)?;
         let header = ByteView::new(&header_bytes);
-        if header.u32(MAGIC_OFFSET)? != MAGIC {
-            return Err(foreign());
-        }
-        let game_id = String::from_utf8_lossy(header.slice(0, GAME_ID_LENGTH)?).into_owned();
+        let game_id = read_game_id(header, path)?;
         let table_offset = u64::from(header.u32(FILE_TABLE_OFFSET_FIELD)?);
         let table_size = u64::from(header.u32(FILE_TABLE_SIZE_FIELD)?);
         let table = content.read(table_offset, table_size)?;
@@ -69,9 +78,40 @@ impl DiscImage {
         Ok(Self {
             path: path.to_owned(),
             files,
-            content: Mutex::new(content),
+            content: Mutex::new(DiscReader::Image(content)),
             game_id,
             executable_offset: u64::from(header.u32(EXECUTABLE_OFFSET_FIELD)?),
+        })
+    }
+
+    pub(super) fn extracted(
+        path: &Path,
+        mut boot: File,
+        mut executable: File,
+        contents: impl Iterator<Item = Result<(String, File), DiscImageError>>,
+    ) -> Result<Self, DiscImageError> {
+        let header = read_at(&mut boot, 0, HEADER_SIZE as u64)?;
+        let game_id = read_game_id(ByteView::new(&header), path)?;
+        // The extracted files have no on-disc padding and may have changed size.
+        let executable_offset = length(&mut boot)?;
+        let mut offset = executable_offset
+            .checked_add(length(&mut executable)?)
+            .ok_or(DiscImageError::DiscSizeOverflow)?;
+        let mut parts = BTreeMap::from([(0, boot), (executable_offset, executable)]);
+        let mut files = Vec::new();
+        for file in contents {
+            let (name, mut file) = file?;
+            let size = length(&mut file)?;
+            parts.insert(offset, file);
+            files.push(DiscFile { name, offset, size });
+            offset = offset.checked_add(size).ok_or(DiscImageError::DiscSizeOverflow)?;
+        }
+        Ok(Self {
+            path: path.to_owned(),
+            content: Mutex::new(DiscReader::Extracted(parts)),
+            game_id,
+            executable_offset,
+            files,
         })
     }
 
@@ -85,6 +125,34 @@ impl DiscImage {
     #[must_use]
     pub fn game_id(&self) -> &str {
         &self.game_id
+    }
+
+    /// Uppercase SHA-1 of the complete logical disc, including padding.
+    /// Extracted folders and images with no known end have no checksum.
+    ///
+    /// # Errors
+    /// Fails if any part of the image cannot be read or decompressed.
+    pub fn checksum(&self) -> Result<Option<String>, DiscImageError> {
+        let mut content = self.content.lock().unwrap_or_else(PoisonError::into_inner);
+        let DiscReader::Image(image) = &mut *content else {
+            return Ok(None);
+        };
+        let Some(size) = image.size()? else {
+            return Ok(None);
+        };
+        let mut hash = Sha1::new();
+        let mut offset = 0;
+        while offset < size {
+            let count = CHECKSUM_CHUNK_BYTES.min(size - offset);
+            hash.update(image.read(offset, count)?);
+            offset += count;
+        }
+        let digest = hash.finalize();
+        let mut text = String::with_capacity(digest.len() * HEX_DIGITS_PER_BYTE);
+        for byte in digest {
+            write!(text, "{byte:02X}").expect("writing to a string");
+        }
+        Ok(Some(text))
     }
 
     /// Position of the executable in the image.
@@ -120,6 +188,15 @@ impl DiscImage {
         let mut content = self.content.lock().unwrap_or_else(PoisonError::into_inner);
         content.read(offset, size)
     }
+}
+
+fn read_game_id(header: ByteView<'_>, path: &Path) -> Result<String, DiscImageError> {
+    if header.u32(MAGIC_OFFSET)? != MAGIC {
+        return Err(DiscImageError::NotAGameCubeDisc {
+            path: path.to_owned(),
+        });
+    }
+    Ok(String::from_utf8_lossy(header.slice(0, GAME_ID_LENGTH)?).into_owned())
 }
 
 /// Checks that an image of `size` bytes has every file whole.
@@ -161,14 +238,7 @@ mod tests {
     use std::io::Cursor;
 
     use super::*;
-
-    fn entry(is_folder: bool, name_offset: u32, offset: u32, size: u32) -> Vec<u8> {
-        let kind = u32::from(is_folder) << FILE_ENTRY_KIND_SHIFT;
-        [kind | name_offset, offset, size]
-            .iter()
-            .flat_map(|word| word.to_be_bytes())
-            .collect()
-    }
+    use crate::image::fixtures::{disc, entry};
 
     #[test]
     fn files_inside_folders_are_listed() {
@@ -208,31 +278,26 @@ mod tests {
         DiscImage::read_from(Box::new(Cursor::new(content)), Path::new("disc.iso"))
     }
 
-    /// A disc with a single file.
-    fn disc() -> Vec<u8> {
-        let mut table = entry(true, 0, 0, 2);
-        table.extend(entry(false, 0, 0x500, 4));
-        table.extend(b"a.bin\0");
-        let mut disc = vec![0; 0x504];
-        disc[..GAME_ID_LENGTH].copy_from_slice(b"GAME01");
-        for (field, word) in [
-            (MAGIC_OFFSET, MAGIC),
-            (FILE_TABLE_OFFSET_FIELD, 0x440),
-            (FILE_TABLE_SIZE_FIELD, table.len() as u32),
-        ] {
-            disc[field..field + 4].copy_from_slice(&word.to_be_bytes());
-        }
-        disc[0x440..0x440 + table.len()].copy_from_slice(&table);
-        disc[0x500..].copy_from_slice(b"file");
-        disc
-    }
-
     #[test]
     fn a_whole_disc_gives_its_files() {
         let image = image(disc()).expect("a disc");
         assert_eq!(image.game_id(), "GAME01");
         let file = image.file("A.BIN").expect("a file");
         assert_eq!(image.read(file.offset, file.size).expect("its content"), b"file");
+    }
+
+    #[test]
+    fn the_checksum_includes_a_partial_final_chunk_beyond_the_last_file() {
+        let mut bytes = disc();
+        bytes.resize(1_048_583, 0);
+        *bytes.last_mut().expect("a final byte") = 123;
+        let image = image(bytes).expect("a padded image");
+        let checksum = image.checksum().expect("readable image");
+        assert_eq!(
+            checksum.as_deref(),
+            Some("0F9F73AE323CDA258CD90D812B65FC659640A033")
+        );
+        assert_eq!(image.read(0, 6).expect("can still seek"), b"GAME01");
     }
 
     #[test]
