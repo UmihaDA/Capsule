@@ -140,7 +140,12 @@ fn a_computer_whose_game_is_changed_does_not_come_in() {
         library.paths.content = content;
         let mut computers = [first.turned_on(), second.with(library)];
         go_through_menus(&mut computers, |computers| {
-            word(computers[1].memory(), &["known", "trouble", "reason"]) == "other_disc"
+            let reason = word(computers[1].memory(), &["known", "trouble", "reason"]);
+            if reason.starts_with("other_") {
+                assert_eq!(reason, "other_content");
+                return true;
+            }
+            false
         });
     }
 }
