@@ -1,0 +1,4 @@
+# The multiplayer content digest covers the exact bytes on every platform.
+*.toml text eol=lf
+*.rhai text eol=lf
+*.txt text eol=lf
