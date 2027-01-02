@@ -1,5 +1,7 @@
 //! The battle a player chooses in the menu, with its gauges.
 
+use std::sync::Arc;
+
 use capsule_content::library::ContentLibrary;
 use capsule_rehearsal::game::RehearsedGame as _;
 use capsule_rehearsal::game::memory::list;
@@ -27,11 +29,9 @@ fn battles(library: &ContentLibrary) -> [BattleSetup; 3] {
 #[test]
 fn a_chosen_battle_has_its_gauges() {
     for disc in discs() {
-        let count = battles(&library(&disc).expect("the content")).len();
-        for number in 0..count {
-            let library = library(&disc).expect("the content");
-            let battle = battles(&library)[number].clone();
-            let mut game = PlayedSession::chosen(library, battle).expect("a battle");
+        let library = Arc::new(library(&disc).expect("the content"));
+        for (number, battle) in battles(&library).into_iter().enumerate() {
+            let mut game = PlayedSession::chosen(Arc::clone(&library), battle).expect("a battle");
             let mut ports = ControlPorts::default();
             ports.plug(0).expect("a controller");
             for _ in 0..PLAYED {
