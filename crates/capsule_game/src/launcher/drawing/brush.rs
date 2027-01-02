@@ -127,9 +127,14 @@ impl<'a> Brush<'a> {
     /// Writes some words in capitals, and tells how wide they are.
     pub fn write(&self, words: Words) -> f32 {
         let text = words.text.to_uppercase();
-        let width = self.exact_width(&text, words.lettering);
+        self.write_fitted(Words { text: &text, ..words })
+    }
+
+    /// Fits a file name or disc title without changing its case.
+    pub fn write_fitted(&self, words: Words) -> f32 {
+        let width = self.exact_width(words.text, words.lettering);
         let share = (words.most / width).min(1.0);
-        self.put(Words { text: &text, ..words }, share);
+        self.put(words, share);
         width * share
     }
 

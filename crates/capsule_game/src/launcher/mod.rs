@@ -22,6 +22,7 @@ use launcher_room::LauncherRoom;
 pub use launcher_setup::{LauncherSetup, UpdatePlace};
 pub use launcher_stage::{Launcher, LauncherContent};
 pub use look::LauncherLook;
+pub use pages::{DiscAction, DiscList, DiscQuestion, DiscRow};
 pub use start_problem::StartProblem;
 pub use update_server::update_source;
 use update_watch::UpdateWatch;

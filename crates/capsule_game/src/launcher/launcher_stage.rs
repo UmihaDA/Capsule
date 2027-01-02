@@ -255,6 +255,13 @@ impl Launcher {
         painter.canvas.draw(&painter.graphics, encoder, target, &canvas);
     }
 
+    /// The disc pages cover the room just as the mod list does.
+    pub fn disc_page<'a>(&'a self, ui: &'a Ui) -> Brush<'a> {
+        let brush = Brush::new(ui, &self.look, &self.pictures);
+        draw_backdrop(brush);
+        brush
+    }
+
     /// Draws the page the player is on, and gives what they ask.
     pub fn show(&mut self, ui: &Ui, content: LauncherContent) -> Option<LauncherRequest> {
         if let Some(program) = self.updates.placed() {

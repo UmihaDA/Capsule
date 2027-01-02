@@ -56,7 +56,7 @@ impl HomeButton {
     pub fn text(self, texts: &InterfaceTexts, disc: &DiscState, has_failed: bool) -> String {
         let name = match self {
             Self::Play => "play",
-            Self::Disc if disc.is_playable() => "disc",
+            Self::Disc if disc.is_playable() => "choose_edition",
             Self::Disc => "pick_disc",
             Self::Retry => "retry",
             Self::Mods => "mods",
