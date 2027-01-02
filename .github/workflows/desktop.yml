@@ -1,0 +1,64 @@
+name: Desktop builds
+
+on:
+  workflow_dispatch:
+    inputs:
+      tested:
+        description: All local tests have passed for this revision
+        required: true
+        type: boolean
+        default: false
+      number:
+        description: Capsule release number (year.month.day.sequence)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    if: inputs.tested
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+          - runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+          - runner: macos-15
+            target: aarch64-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    env:
+      RUSTUP_TOOLCHAIN: stable-${{ matrix.target }}
+      CARGO_BUILD_JOBS: "2"
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
+      RELEASE_NUMBER: ${{ inputs.number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libasound2-dev libudev-dev libfontconfig1-dev libxkbcommon-dev mesa-vulkan-drivers
+      - name: Install native Rust toolchain
+        run: rustup toolchain install stable-${{ matrix.target }} --profile minimal --component rustfmt,clippy --no-self-update
+      - name: Test and build game and server
+        shell: bash
+        run: cargo run --release --locked -p capsule_desktop -- --number "$RELEASE_NUMBER"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Capsule-${{ matrix.target }}
+          path: target/dist/
+          if-no-files-found: error
+          compression-level: 0
