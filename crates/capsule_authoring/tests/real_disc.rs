@@ -20,7 +20,7 @@ const ROOT_VARIABLE: &str = "CAPSULE_TEST_ROOT";
 const OWN: &str = "mine";
 
 /// The fields that only the definitions of a mod need.
-const OWN_FIELDS: [&str; 15] = [
+const OWN_FIELDS: [&str; 18] = [
     "borg: sheet.attack_names",
     "borg: sheet.story",
     "commander: face",
@@ -33,8 +33,11 @@ const OWN_FIELDS: [&str; 15] = [
     "condition: time",
     "mission: battle.ending.time",
     "mission: battle.ending.time_out",
+    "placed_obstacle: group",
     "squad_member: colour",
     "squad_member: level",
+    "stage: obstacle_turns.groups",
+    "stage: obstacle_turns.ticks",
     "team: energy",
 ];
 
