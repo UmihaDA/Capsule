@@ -1,9 +1,8 @@
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
-use std::{env, io, thread};
+use std::{io, thread};
 
 use discord_rich_presence::{DiscordIpc, DiscordIpcClient};
-use tracing::warn;
 
 use super::{PresenceCard, PresenceLink};
 
@@ -75,6 +74,10 @@ impl CardCourier {
 /// Lets Discord start the game for whoever goes to a friend from there.
 #[cfg(windows)]
 fn let_discord_start(application: &str) {
+    use std::env;
+
+    use tracing::warn;
+
     let registered = env::current_exe().and_then(|program| {
         super::launch_command::register(windows_registry::CURRENT_USER, application, &program)
     });
