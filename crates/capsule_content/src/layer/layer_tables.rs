@@ -37,7 +37,7 @@ impl Layer {
     /// Reads the files `<kind>/<id>.toml` of a folder.
     ///
     /// The file `<kind>/<id>.rhai` is the `script` field of the definition, and can come alone.
-    /// Each section of `texts/languages/<language>.toml` adds translations to a text definition.
+    /// Each `texts/<id>/<language>.toml` adds one language to that text definition.
     ///
     /// # Errors
     /// Fails when a folder is not a kind of definition, or a file is unreadable or not valid TOML.
@@ -58,7 +58,8 @@ impl Layer {
         for (kind, folder) in kind_folders(&folder.into())? {
             keys.extend(definition_files(kind, &folder)?.into_iter().map(|file| file.key));
             if kind == DefinitionKind::Text {
-                keys.extend(language_texts(&folder)?.into_keys());
+                keys.extend(legacy_language_texts(&folder)?.into_keys());
+                keys.extend(text_categories(&folder)?);
             }
         }
         Ok(keys)
@@ -82,10 +83,11 @@ impl Layer {
                 layer.definitions.entry(key.clone()).or_default().extend(table);
             }
         }
-        if key.kind == DefinitionKind::Text
-            && let Some(table) = language_texts(&folder)?.remove(key)
-        {
-            super::merge(layer.definitions.entry(key.clone()).or_default(), table);
+        if key.kind == DefinitionKind::Text {
+            if let Some(table) = legacy_language_texts(&folder)?.remove(key) {
+                super::merge(layer.definitions.entry(key.clone()).or_default(), table);
+            }
+            layer.read_translations(&folder, key)?;
         }
         Ok(layer)
     }
@@ -101,16 +103,77 @@ impl Layer {
             self.definitions.entry(key).or_default().extend(table);
         }
         if kind == DefinitionKind::Text {
-            for (key, table) in language_texts(folder)? {
+            for (key, table) in legacy_language_texts(folder)? {
                 super::merge(self.definitions.entry(key).or_default(), table);
             }
+            for key in text_categories(folder)? {
+                self.read_translations(folder, &key)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// A category has one flat table of strings per language.
+    fn read_translations(&mut self, texts: &ContentFolder, key: &DefinitionKey) -> Result<(), LayerError> {
+        let category = texts.join(key.id.as_str());
+        if key.id.as_str() == LANGUAGES || !category.exists() {
+            return Ok(());
+        }
+        for file in definition_files(DefinitionKind::Text, &category)? {
+            if file.extension != DEFINITION_EXTENSION {
+                continue;
+            }
+            let table = read_table(&category, &file.name, file.extension)?;
+            let lines: BTreeMap<String, String> =
+                super::typed_table(table).map_err(|error| LayerError::Syntax {
+                    path: category.path_of(&file.name),
+                    source: Box::new(error.into()),
+                })?;
+            let texts = lines.into_iter().map(|(name, value)| {
+                let translation = (file.key.id.to_string(), Value::String(value));
+                (name, Value::Table(Table::from_iter([translation])))
+            });
+            super::merge(self.definitions.entry(key.clone()).or_default(), texts.collect());
         }
         Ok(())
     }
 }
 
-/// Turn the sections of each language file into the same tables as `texts/<id>.toml` in mods.
-fn language_texts(folder: &ContentFolder) -> Result<BTreeMap<DefinitionKey, Table>, LayerError> {
+/// Only folders with translation files define a category.
+fn text_categories(folder: &ContentFolder) -> Result<Vec<DefinitionKey>, LayerError> {
+    let names = folder.folders().map_err(|source| LayerError::Unreadable {
+        path: folder.path_of(""),
+        source,
+    })?;
+    let mut keys = Vec::new();
+    for name in names {
+        if name == LANGUAGES {
+            continue;
+        }
+        let category = folder.join(&name);
+        let files = category.files().map_err(|source| LayerError::Unreadable {
+            path: category.path_of(""),
+            source,
+        })?;
+        if files
+            .iter()
+            .any(|name| Path::new(name).extension() == Some(OsStr::new(DEFINITION_EXTENSION)))
+        {
+            let id = name.parse().map_err(|source| LayerError::InvalidName {
+                path: category.path_of(""),
+                source,
+            })?;
+            keys.push(DefinitionKey {
+                kind: DefinitionKind::Text,
+                id,
+            });
+        }
+    }
+    Ok(keys)
+}
+
+/// Older language files grouped all categories as sections of one table.
+fn legacy_language_texts(folder: &ContentFolder) -> Result<BTreeMap<DefinitionKey, Table>, LayerError> {
     let languages = folder.join(LANGUAGES);
     if !languages.exists() {
         return Ok(BTreeMap::new());
@@ -234,11 +297,11 @@ mod tests {
     fn language_files_keep_definition_keys_and_complete_existing_translations() {
         let folder = texts(&[
             ("interface.toml", "play = { ja = 'プレイ' }"),
-            (
-                "languages/en.toml",
-                "[interface]\nplay = 'Play'\nquit = 'Quit'\n[discs]\nGG4E08 = 'US disc'",
-            ),
-            ("languages/fr.toml", "[interface]\nplay = 'Jouer'"),
+            ("interface/en.toml", "play = 'Play'\nquit = 'Quit'"),
+            ("interface/fr.toml", "play = 'Jouer'"),
+            ("discs/en.toml", "GG4E08 = 'US disc'\nplay = 'Use disc'"),
+            ("languages/de.toml", "[interface]\nplay = 'Spielen'"),
+            ("notes/readme.txt", "No translations here"),
         ]);
         let layer = Layer::read("test".to_owned(), folder.clone()).expect("valid translations");
         let key = |id: &str| DefinitionKey {
@@ -257,15 +320,31 @@ mod tests {
         let play = &lines.0["play"];
         assert_eq!(play.in_languages(["ja"]), Some("プレイ"));
         assert_eq!(play.in_languages(["fr"]), Some("Jouer"));
+        assert_eq!(play.in_languages(["de"]), Some("Spielen"));
+        assert_eq!(play.in_languages(["en"]), Some("Play"));
+        assert_eq!(
+            layer.definitions[&key("discs")]["play"]["en"].as_str(),
+            Some("Use disc")
+        );
         assert_eq!(lines.0["quit"].in_languages(["fr"]), Some("Quit"));
     }
 
     #[test]
     fn a_bad_translation_names_its_language_file() {
-        let folder = texts(&[("languages/fr.toml", "[interface]\nplay = 123")]);
+        let folder = texts(&[
+            ("interface/fr.toml", "play = 123"),
+            ("discs/fr.toml", "play = 'Lire'"),
+        ]);
+        let discs = DefinitionKey {
+            kind: DefinitionKind::Text,
+            id: "discs".parse().expect("a name"),
+        };
+        let one = Layer::read_definition("test".to_owned(), folder.clone(), &discs)
+            .expect("an unrelated category stays readable");
+        assert_eq!(one.definitions[&discs]["play"]["fr"].as_str(), Some("Lire"));
         let error = Layer::read("test".to_owned(), folder).expect_err("a string is required");
         assert!(
-            matches!(error, LayerError::Syntax { path, .. } if path.ends_with("texts/languages/fr.toml"))
+            matches!(error, LayerError::Syntax { path, .. } if path.ends_with("texts/interface/fr.toml"))
         );
     }
 
