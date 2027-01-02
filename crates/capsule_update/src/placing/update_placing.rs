@@ -23,6 +23,12 @@ impl GameFolder {
         if let Some(path) = waiting.find(|path| !path.is_file()) {
             return Err(PlacingError::Gone { path });
         }
+        #[cfg(unix)]
+        if let Some(next) = self.waiting_release()?
+            && plan.placed.contains(&next.program)
+        {
+            self.prepare_program(&plan.program, &next.program)?;
+        }
         // What an older release has left there would be taken for the files of this one.
         if let Some(path) = self.remove_former(&plan.program).into_iter().next() {
             return Err(PlacingError::Occupied { path });
@@ -44,6 +50,25 @@ impl GameFolder {
         }
         self.remove_waiting();
         Ok(())
+    }
+
+    /// Downloads are ordinary files. Only the program needs its execute permissions back.
+    #[cfg(unix)]
+    fn prepare_program(&self, program: &str, next: &str) -> Result<(), PlacingError> {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        const ACCESS_BITS: u32 = 0o777;
+        const OWNER_ACCESS: u32 = 0o700;
+        const OWNER_EXECUTE: u32 = 0o100;
+        let current = self.file(program);
+        let mode = match fs::metadata(&current) {
+            Ok(metadata) => metadata.permissions().mode() & ACCESS_BITS,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => OWNER_ACCESS,
+            Err(error) => return Err(unreadable(current)(error)),
+        };
+        let waiting = self.waiting(next);
+        let permissions = fs::Permissions::from_mode(mode | OWNER_EXECUTE);
+        fs::set_permissions(&waiting, permissions).map_err(unwritable(waiting))
     }
 
     /// Gives back the former release when the computer has stopped while the next one was being placed.
@@ -310,6 +335,46 @@ mod tests {
         assert_eq!(found, expected);
         assert!(!game.waiting_folder().exists() && !game.former_folder().exists());
         assert!(!game.recover().expect("nothing to give back"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_update_preserves_program_access_without_making_content_executable() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let copy = Copy::new("program_access");
+        let game = &copy.game;
+        let program = game.file(&copy.own.program);
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o750)).expect("an executable program");
+        let lock = UpdateLock::take(game).expect("a folder that nobody changes");
+        game.place(&lock, &copy.plan()).expect("a release that is placed");
+
+        let installed = fs::metadata(program).expect("the installed program");
+        assert_eq!(installed.permissions().mode() & 0o777, 0o750);
+        let content = fs::metadata(game.file("content/a.toml")).expect("a definition");
+        assert_eq!(content.permissions().mode() & 0o111, 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_renamed_program_keeps_the_access_of_the_previous_program() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let mut copy = Copy::new("renamed");
+        let game = &copy.game;
+        let program = game.file(&copy.own.program);
+        fs::set_permissions(program, fs::Permissions::from_mode(0o750)).expect("an executable");
+        let renamed = "capsule";
+        let previous = std::mem::replace(&mut copy.next.program, renamed.to_owned());
+        let file = copy.next.files.remove(&previous).expect("a listed program");
+        copy.next.files.insert(renamed.to_owned(), file);
+        fs::rename(game.waiting(&previous), game.waiting(renamed)).expect("the next program");
+        let list = copy.next.written().expect("a list");
+        write_whole(&game.waiting(VERSION_FILE), list.as_bytes()).expect("a file");
+        let lock = UpdateLock::take(game).expect("a folder that nobody changes");
+        game.place(&lock, &copy.plan()).expect("a release that is placed");
+        let installed = fs::metadata(game.file(renamed)).expect("the renamed program");
+        assert_eq!(installed.permissions().mode() & 0o777, 0o750);
     }
 
     #[test]

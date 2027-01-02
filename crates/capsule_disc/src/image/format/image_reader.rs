@@ -9,13 +9,7 @@ use crate::image::DiscImageError;
 
 const MARKER_SIZE: u64 = 4;
 /// First bytes of the files that cannot be read, and what they are called.
-const UNSUPPORTED: [([u8; 4], &str); 5] = [
-    (*b"WIA\x01", "WIA"),
-    (*b"WBFS", "WBFS"),
-    (*b"PK\x03\x04", "ZIP"),
-    (*b"7z\xbc\xaf", "7z"),
-    (*b"Rar!", "RAR"),
-];
+const UNSUPPORTED: [([u8; 4], &str); 3] = [(*b"WIA\x01", "WIA"), (*b"WBFS", "WBFS"), (*b"Rar!", "RAR")];
 
 /// Reads the content of an image, whatever its format is.
 #[derive(Debug)]
@@ -246,6 +240,55 @@ mod tests {
     }
 
     #[test]
+    fn compressed_images_keep_their_reader_inside_a_zip() {
+        use crate::image::DiscImage;
+        use crate::image::fixtures::{archive, disc};
+
+        let folder = tempfile::tempdir().expect("a folder");
+        let mut bytes = disc();
+        bytes.resize(GROUP * 5 / 2, 0);
+        let checksum = Some("5D43EED8ECA7DA6260137DD1E90DDEC7E1C42613");
+        for (name, image, expected) in [
+            ("game.iso", bytes.clone(), checksum),
+            ("game.gcm", bytes.clone(), checksum),
+            ("game.ciso", ciso(&bytes), None),
+            ("game.gcz", gcz(&bytes), checksum),
+            ("game.RVZ", rvz(&bytes, 5), checksum),
+        ] {
+            let path = folder.path().join("compressed.zip");
+            let inner = archive(&[(name, &image)]);
+            std::fs::write(&path, archive(&[("nested.zip", &inner)])).expect("a ZIP archive");
+            let disc = DiscImage::open(&path).expect("a compressed disc");
+            assert_eq!(
+                disc.checksum().expect("readable image").as_deref(),
+                expected,
+                "{name}"
+            );
+            let file = disc.file("a.bin").expect("the game file");
+            assert_eq!(disc.read(file.offset, file.size).expect("the bytes"), b"file");
+        }
+    }
+
+    #[test]
+    fn an_unreadable_final_block_cannot_give_a_partial_checksum() {
+        use crate::image::DiscImage;
+        use crate::image::fixtures::disc;
+
+        let mut bytes = disc();
+        bytes.resize(GROUP * 5 / 2, 0);
+        let mut file = gcz(&bytes);
+        *file.last_mut().expect("last compressed block") ^= 1;
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join("damaged.gcz");
+        std::fs::write(&path, file).expect("a file");
+        let image = DiscImage::open(&path).expect("the disc header is intact");
+        assert!(matches!(
+            image.checksum(),
+            Err(DiscImageError::DamagedBlock { block: 2 })
+        ));
+    }
+
+    #[test]
     fn a_file_without_its_end_is_refused() {
         for mut file in [ciso(&content()), gcz(&content()), rvz(&content(), 5)] {
             file.pop();
@@ -260,7 +303,7 @@ mod tests {
             other => panic!("{other:?}"),
         };
         assert_eq!(named(rvz(&content(), 3)), "RVZ (LZMA)");
-        assert_eq!(named(b"PK\x03\x04 and the rest".to_vec()), "ZIP");
+        assert_eq!(named(b"Rar! and the rest".to_vec()), "RAR");
     }
 
     #[test]

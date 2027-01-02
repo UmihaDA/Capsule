@@ -236,7 +236,7 @@ impl AssetSource {
         let content = self.disc.image.read(entry.offset, entry.size);
         let content = content.map_err(|source| AssetError::Disc {
             name: name.clone(),
-            source,
+            source: Box::new(source),
         })?;
         Ok((content, AssetOrigin::Disc))
     }

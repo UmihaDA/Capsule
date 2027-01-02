@@ -16,6 +16,7 @@ use winit::keyboard::{Key, NamedKey, PhysicalKey};
 use winit::window::{Fullscreen, Icon, Window};
 
 use super::file_choice::choose_file;
+use super::window_resize::WindowResize;
 use crate::drawing::{GamePicture, PictureLayout, PicturePainter};
 use crate::free_view::ViewKey;
 use crate::input::Controls;
@@ -60,6 +61,7 @@ pub struct GameWindow {
     painter: PicturePainter,
     game: GamePicture,
     surface: DisplaySurface,
+    resize: WindowResize,
     interface: WindowInterface,
     controls: Controls,
     clock: PictureClock,
@@ -68,6 +70,8 @@ pub struct GameWindow {
     /// What counts the pictures of a second for the player to read them.
     counter: PictureCounter,
     program: Program,
+    /// The system sends one event per file in a drop.
+    dropped_discs: Vec<PathBuf>,
     /// The settings the window follows at the moment.
     display: DisplaySettings,
     /// Whether the window was maximised before it covered the display.
@@ -111,10 +115,12 @@ impl GameWindow {
             counter: PictureCounter::default(),
             controls: Controls::new(setup.bindings)?,
             program: Program::new(setup.program, &painter, surface.size()),
+            dropped_discs: Vec::new(),
             game: GamePicture::default(),
             window,
             painter,
             surface,
+            resize: WindowResize::default(),
             interface,
             display,
             was_maximised: false,
@@ -147,9 +153,10 @@ impl GameWindow {
         }
         match event {
             WindowEvent::Resized(size) => {
-                self.surface.resize(&self.painter.graphics, (*size).into());
-                self.follow_monitor();
-                self.remember_size();
+                self.resize.request((*size).into());
+                if !matches!(self.resize, WindowResize::Hidden) {
+                    self.request_picture();
+                }
             }
             // The window may be on another display.
             WindowEvent::Moved(_) => self.follow_monitor(),
@@ -172,7 +179,9 @@ impl GameWindow {
                     .point(Some(Vec2::new(position.x as f32, position.y as f32)));
             }
             WindowEvent::CursorLeft { .. } => self.program.point(None),
-            WindowEvent::DroppedFile(disc) if self.program.takes_disc() => self.program.load(disc.clone()),
+            WindowEvent::DroppedFile(disc) if self.program.takes_disc() => {
+                self.dropped_discs.push(disc.clone())
+            }
             WindowEvent::Focused(is_focused) => self.controls.focus(*is_focused),
             _ => {}
         }
@@ -220,8 +229,11 @@ impl GameWindow {
     /// Fails when the graphics card fails.
     pub fn draw(&mut self) -> anyhow::Result<PictureOutcome> {
         self.painter.graphics.check()?;
+        if !self.dropped_discs.is_empty() {
+            self.program.add_discs(std::mem::take(&mut self.dropped_discs));
+        }
         // The display asks for the next picture here, which is what makes the pictures regular.
-        let frame = self.surface.next_frame(&self.painter.graphics);
+        let frame = self.next_frame();
         let begun = Instant::now();
         let now = self.clock.next(begun);
         let requests = self.controls.update(now);
@@ -275,6 +287,19 @@ impl GameWindow {
             Some(ProgramRequest::ChangeControls(change)) => self.change_controls(&change),
         }
         Ok(PictureOutcome { is_over, is_visible })
+    }
+
+    /// Resizing waits for the graphics card, so do it only once per picture.
+    fn next_frame(&mut self) -> DisplayFrame {
+        match self.resize.next_picture(self.surface.size()) {
+            WindowResize::Hidden => return DisplayFrame::Skipped,
+            WindowResize::Unchanged => {}
+            WindowResize::Requested(size) => {
+                self.surface.resize(&self.painter.graphics, size);
+                self.remember_size();
+            }
+        }
+        self.surface.next_frame(&self.painter.graphics)
     }
 
     /// Remembers how long a picture took, if the player asks for it.

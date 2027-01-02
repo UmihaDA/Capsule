@@ -9,7 +9,11 @@ pub(in crate::image) trait Storage: Read + Seek + Send + Debug {}
 impl<T: Read + Seek + Send + Debug> Storage for T {}
 
 /// Reads `size` bytes starting at `offset`.
-pub(super) fn read_at(storage: &mut dyn Storage, offset: u64, size: u64) -> Result<Vec<u8>, DiscImageError> {
+pub(in crate::image) fn read_at(
+    storage: &mut dyn Storage,
+    offset: u64,
+    size: u64,
+) -> Result<Vec<u8>, DiscImageError> {
     let mut bytes = Vec::new();
     storage
         .seek(SeekFrom::Start(offset))
@@ -34,7 +38,7 @@ pub(super) fn check_length(storage: &mut dyn Storage, expected: u64) -> Result<(
 }
 
 /// Number of bytes of the whole file.
-pub(super) fn length(storage: &mut dyn Storage) -> Result<u64, DiscImageError> {
+pub(in crate::image) fn length(storage: &mut dyn Storage) -> Result<u64, DiscImageError> {
     storage
         .seek(SeekFrom::End(0))
         .map_err(|source| DiscImageError::Read {

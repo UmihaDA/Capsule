@@ -20,6 +20,12 @@ impl<T: Send + 'static> Pending<T> {
     /// Fails when the system refuses another thread.
     pub fn start(name: &str, work: impl FnOnce() -> T + Send + 'static) -> io::Result<Self> {
         let (sender, receiver) = mpsc::sync_channel(1);
+        // Keep warnings with the test that asked for this work.
+        #[cfg(test)]
+        let work = {
+            let dispatch = tracing::dispatcher::get_default(Clone::clone);
+            move || tracing::dispatcher::with_default(&dispatch, work)
+        };
         let work = move || {
             // Nobody waits any more when the game has been left meanwhile.
             let _ = sender.send(work());

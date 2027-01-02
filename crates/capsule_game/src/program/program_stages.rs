@@ -15,6 +15,7 @@ use glam::Vec2;
 use tracing::{info, warn};
 use wgpu::CommandEncoder;
 
+use super::disc_check::{DiscWarning, WaitingDisc};
 use super::faulty_mods::load_without_faulty_mods;
 use super::playing::{Overlay, Playing};
 use super::{
@@ -35,7 +36,10 @@ use crate::screen::ScreenView;
 use crate::settings::{DisplaySettings, PlayerSettings};
 use crate::workshop::{EditorPlace, Workshop};
 
+mod disc_selection;
 mod launching;
+
+use disc_selection::DiscSelection;
 
 /// Time what comes from the friends of the player is shown for.
 const NOTICE_TIME: Duration = Duration::from_secs(8);
@@ -88,6 +92,10 @@ pub struct Program {
     trial: Option<Trial>,
     /// The file the player is choosing.
     choice: Option<Choice>,
+    /// The discs found together in a folder or archive.
+    discs: Option<DiscSelection>,
+    /// An image whose checksum the player has not accepted yet.
+    waiting_disc: Option<WaitingDisc>,
     /// What keeps the player online.
     desk: OnlineDesk,
     /// The mods in memory that the content could not be read with the last time, if it could not.
@@ -99,11 +107,11 @@ pub struct Program {
     pass: Option<PartyPass>,
 }
 
-/// A file the player is choosing.
+/// The files the player is choosing.
 #[derive(Debug)]
 struct Choice {
     question: FileQuestion,
-    path: Pending<Option<PathBuf>>,
+    paths: Pending<Vec<PathBuf>>,
 }
 
 impl Program {
@@ -120,6 +128,8 @@ impl Program {
             loading: None,
             trial: None,
             choice: None,
+            discs: None,
+            waiting_disc: None,
             desk: OnlineDesk::new(setup.online.clone(), setup.folder.as_ref()),
             refused_prizes: None,
             notices: Vec::new(),
@@ -128,7 +138,8 @@ impl Program {
             setup,
         };
         if let Some(disc) = program.setup.disc.clone() {
-            program.load(disc);
+            let verify = program.setup.settings.disc.as_ref() != Some(&disc);
+            program.load_with(disc, program.wanted_content().clone(), verify);
         }
         program
     }
@@ -257,7 +268,8 @@ impl Program {
     /// Whether another thread makes something that the player waits for.
     pub fn is_busy(&self) -> bool {
         self.loading.is_some()
-            || self.launcher.is_furnishing()
+            || self.discs.as_ref().is_some_and(DiscSelection::scanning)
+            || (self.launcher.is_furnishing() && !self.discs.as_ref().is_some_and(|s| s.visible))
             || self.choice.is_some()
             || self.desk.is_busy()
             || self.workshop().is_some_and(Workshop::is_busy)
@@ -299,11 +311,14 @@ impl Program {
 
     /// Reads a disc, while what is there goes on.
     pub fn load(&mut self, disc: PathBuf) {
-        self.load_with(disc, self.wanted_content().clone());
+        // A newly chosen file may have replaced an earlier one at the same path.
+        self.discs = None;
+        self.load_with(disc, self.wanted_content().clone(), true);
     }
 
     /// Reads a disc with some mods and additions.
-    fn load_with(&mut self, disc: PathBuf, choices: ContentChoices) {
+    fn load_with(&mut self, disc: PathBuf, choices: ContentChoices, verify: bool) {
+        self.waiting_disc = None;
         self.setup.disc = Some(disc.clone());
         self.launcher.forget_problem();
         let source = SessionSource {
@@ -316,8 +331,14 @@ impl Program {
         };
         let follows = matches!(self.stage, Stage::Launcher) && self.launcher.precedes();
         // The game starts with what can be read, as the player has no menu yet where a mod can be turned off.
-        let load = |loader: &SessionLoader, source: SessionSource| {
-            load_without_faulty_mods(source, |source| load_whatever_is_carried(loader, source))
+        let (notice, warning) = std::sync::mpsc::channel();
+        let load = move |loader: &SessionLoader, source: SessionSource| {
+            let setup = load_without_faulty_mods(source, |source| load_whatever_is_carried(loader, source))?;
+            if verify && let Some(check) = DiscWarning::check(&setup.library.assets.disc().image)? {
+                // A new file choice may have superseded this load.
+                let _ = notice.send(check);
+            }
+            Ok(setup)
         };
         let session = self.make(source, load, move |setup| {
             if follows {
@@ -327,7 +348,11 @@ impl Program {
         match session {
             Ok(session) => {
                 self.loading = Some(Loading {
-                    purpose: LoadingPurpose::Disc { disc, choices },
+                    purpose: LoadingPurpose::Disc {
+                        disc,
+                        choices,
+                        warning,
+                    },
                     session,
                 });
             }
@@ -603,11 +628,11 @@ impl Program {
         })
     }
 
-    /// Uses the file the player is choosing, unless another choice is not finished.
+    /// Uses the files the player is choosing, unless another choice is not finished.
     pub fn follow_choice(
         &mut self,
         question: FileQuestion,
-        choose: impl FnOnce(&FileQuestion) -> anyhow::Result<Pending<Option<PathBuf>>>,
+        choose: impl FnOnce(&FileQuestion) -> anyhow::Result<Pending<Vec<PathBuf>>>,
     ) {
         // Another disc can be chosen before the first one is read.
         let is_reading = self.loading.is_some() && !matches!(self.stage, Stage::Launcher);
@@ -615,23 +640,26 @@ impl Program {
             return;
         }
         match choose(&question) {
-            Ok(path) => self.choice = Some(Choice { question, path }),
+            Ok(paths) => self.choice = Some(Choice { question, paths }),
             Err(error) => self.refuse(&error),
         }
     }
 
-    /// Uses the file the player has chosen.
-    fn receive(&mut self, question: FileQuestion, path: PathBuf) {
+    /// Uses every selected disc or the one file requested by an editor.
+    fn receive(&mut self, question: FileQuestion, paths: Vec<PathBuf>) {
+        let Some(path) = paths.first() else {
+            return;
+        };
         let workshop = match question {
-            FileQuestion::Disc => return self.load(path),
+            FileQuestion::Disc => return self.add_discs(paths),
             FileQuestion::Content(_) | FileQuestion::Editor(_) | FileQuestion::Model(_) => {
                 self.workshop_mut()
             }
         };
         match (question, workshop) {
-            (FileQuestion::Content(question), Some(workshop)) => workshop.answer_content(&question, &path),
-            (FileQuestion::Editor(question), Some(workshop)) => workshop.answer_screens(question, &path),
-            (FileQuestion::Model(question), Some(workshop)) => workshop.answer_models(question, &path),
+            (FileQuestion::Content(question), Some(workshop)) => workshop.answer_content(&question, path),
+            (FileQuestion::Editor(question), Some(workshop)) => workshop.answer_screens(question, path),
+            (FileQuestion::Model(question), Some(workshop)) => workshop.answer_models(question, path),
             _ => {}
         }
     }
@@ -642,16 +670,30 @@ impl Program {
         self.notices.extend(told.map(|notice| (notice, now)));
         self.notices
             .retain(|(_, since)| now.saturating_duration_since(*since) < NOTICE_TIME);
-        let chosen = self.choice.as_ref().and_then(|choice| choice.path.poll());
+        let chosen = self.choice.as_ref().and_then(|choice| choice.paths.poll());
         if let Some((choice, chosen)) = self.choice.take_if(|_| chosen.is_some()).zip(chosen) {
             match chosen {
-                Ok(Some(path)) => self.receive(choice.question, path),
-                Ok(None) => {}
+                Ok(paths) => self.receive(choice.question, paths),
                 Err(error) => self.refuse(&error.into()),
             }
         }
         if let Some((purpose, session)) = self.take_loaded() {
             self.receive_session(purpose, session, now);
+        }
+        if self.waiting_disc.is_some() {
+            if asks_menu {
+                self.answer_warning(false);
+            }
+            return;
+        }
+        if let Some(selection) = self.discs.as_mut().filter(|s| s.visible) {
+            if asks_menu {
+                self.discs = None;
+            } else if let Err(error) = selection.poll(&self.setup.texts) {
+                self.discs = None;
+                self.refuse(&error);
+            }
+            return;
         }
         if self.trial.is_some() {
             self.advance_trial(now, controls, asks_menu);
@@ -757,16 +799,34 @@ impl Program {
         now: Instant,
     ) {
         match purpose {
-            LoadingPurpose::Disc { disc, choices } => {
-                let outcome = session.and_then(|session| self.receive_game(session, now));
-                match outcome {
-                    Ok(()) => {
-                        info!(disc = %disc.display(), "disc read");
-                        self.setup.settings.disc = Some(disc);
-                        self.setup.settings.content = choices;
-                        self.remember();
+            LoadingPurpose::Disc {
+                disc,
+                choices,
+                warning,
+            } => {
+                match session {
+                    Ok(session) => {
+                        if let Ok(warning) = warning.try_recv() {
+                            self.setup.disc.clone_from(&self.setup.settings.disc);
+                            self.waiting_disc = Some(WaitingDisc {
+                                disc,
+                                choices,
+                                session: Box::new(session),
+                                warning,
+                            });
+                        } else {
+                            self.accept_disc(disc, choices, session, now);
+                        }
                     }
                     Err(error) => {
+                        if let Some(selection) = DiscSelection::of(&error, disc, &choices) {
+                            self.setup.disc.clone_from(&self.setup.settings.disc);
+                            match selection {
+                                Ok(selection) => self.discs = Some(selection),
+                                Err(error) => self.refuse(&error.into()),
+                            }
+                            return;
+                        }
                         // The mods the player has asked for are not what is wrong with the disc.
                         if matches!(StartProblem::of(&error), StartProblem::Disc(_)) {
                             self.setup.settings.content = choices;
@@ -834,6 +894,30 @@ impl Program {
             ..levels
         });
         Playing::new(session, self.setup.title.clone(), levels, now)
+    }
+
+    /// Only remember a checked disc or one the player has explicitly accepted.
+    fn accept_disc(&mut self, disc: PathBuf, choices: ContentChoices, session: GameSession, now: Instant) {
+        self.setup.disc = Some(disc.clone());
+        if let Err(error) = self.receive_game(session, now) {
+            self.refuse(&error);
+            return;
+        }
+        info!(disc = %disc.display(), "disc read");
+        self.remember_sources();
+        self.setup.settings.disc = Some(disc);
+        self.setup.settings.content = choices;
+        self.remember();
+    }
+
+    fn answer_warning(&mut self, accepted: bool) {
+        if let Some(waiting) = self.waiting_disc.take()
+            && accepted
+        {
+            self.accept_disc(waiting.disc, waiting.choices, *waiting.session, Instant::now());
+        } else if let Some(selection) = &mut self.discs {
+            selection.visible = true;
+        }
     }
 
     /// Plays with the game of a disc, or keeps it until the player asks for it.
@@ -982,6 +1066,15 @@ impl Program {
 
     /// Draws the menus and what is over the game, and gives what the player asks.
     pub fn show(&mut self, ui: &Ui, controls: ControlSheet) -> Option<ProgramRequest> {
+        if let Some(waiting) = &mut self.waiting_disc {
+            if let Some(accepted) = waiting.warning.show(&self.launcher, ui, &self.setup.texts) {
+                self.answer_warning(accepted);
+            }
+            return None;
+        }
+        if self.discs.as_ref().is_some_and(|selection| selection.visible) {
+            return self.show_discs(ui);
+        }
         self.show_notices(ui, controls);
         let layout = PictureLayout::new(self.picture());
         let texts = &self.setup.texts;
@@ -1016,6 +1109,7 @@ impl Program {
                     models: &self.store,
                 };
                 match playing.show(ui, overlay, &mut self.setup.settings.display)? {
+                    PlayingRequest::Choose(FileQuestion::Disc) => return self.choose_disc(),
                     PlayingRequest::Choose(question) => return Some(ProgramRequest::ChooseFile(question)),
                     PlayingRequest::Quit => return Some(ProgramRequest::Quit),
                     PlayingRequest::ChangeControls(change) => {
@@ -1150,6 +1244,32 @@ mod tests {
         assert_eq!(program.launcher.problem(), None);
         assert!(program.has_menu() && !program.is_over());
         assert_eq!(count.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn a_collection_asks_for_a_disc_and_cancelling_keeps_the_saved_path() {
+        let Some((mut program, _)) = program(None, false) else {
+            return;
+        };
+        let previous = PathBuf::from("earlier.iso");
+        program.setup.settings.disc = Some(previous.clone());
+        let disc = PathBuf::from("collection.zip");
+        program.setup.disc = Some(disc.clone());
+        let selection = DiscImageError::MultipleDiscs {
+            choices: vec![disc.join("JP/game.iso"), disc.join("US/game.rvz")],
+        };
+        let purpose = LoadingPurpose::Disc {
+            disc,
+            choices: ContentChoices::default(),
+            warning: std::sync::mpsc::channel().1,
+        };
+        program.receive_session(purpose, Err(LibraryError::Disc(selection).into()), Instant::now());
+        assert!(program.discs.is_some());
+        assert!(program.launcher.problem().is_none());
+        program.advance(Instant::now(), &ControlPorts::default(), true);
+        assert!(program.discs.is_none());
+        assert_eq!(program.setup.disc, Some(previous.clone()));
+        assert_eq!(program.setup.settings.disc, Some(previous));
     }
 
     #[test]

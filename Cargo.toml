@@ -1,9 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "scripts/desktop"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.2"
 edition = "2024"
 rust-version = "1.96"
 license = "MIT"
@@ -42,9 +42,10 @@ ed25519-dalek = "3"
 egui = { version = "0.38.1", features = ["default_fonts"] }
 egui_system_font_provider = "0.38.1"
 egui-wgpu = "0.38.1"
-egui-winit = { version = "0.38.1", default-features = false }
+egui-winit = { version = "0.38.1", default-features = false, features = ["links"] }
 encoding_rs = "0.8"
 fbxcel = { version = "0.9.0", features = ["tree", "writer"] }
+flate2 = "1.1"
 fontique = "0.13"
 fastrand = { version = "2", default-features = false }
 gilrs = { version = "0.11.2", features = ["serde-serialize"] }
@@ -73,11 +74,15 @@ safetensors = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 serde_path_to_error = "0.1"
+sevenz-rust2 = { version = "0.30", default-features = false, features = ["bzip2", "deflate", "ppmd"] }
+sha1 = { version = "0.11", default-features = false }
 sha2 = { version = "0.11", default-features = false }
 similar = { version = "3.3", default-features = false, features = ["std", "text"] }
 slotmap = "1.1.1"
 symphonia = { version = "0.6.1", default-features = false, features = ["flac", "id3v1", "id3v2", "mp3", "ogg", "pcm", "vorbis", "wav"] }
 sys-locale = "0.3.2"
+tar = { version = "0.4", default-features = false }
+tempfile = "3.27"
 thiserror = "2.0.21"
 tokio = { version = "1", default-features = false, features = ["macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
 toml = { version = "1.2", features = ["preserve_order"] }
@@ -95,6 +100,7 @@ winit = { version = "0.30.13", features = ["serde"] }
 windows-registry = "0.101.0"
 winresource = "0.1.34"
 winsafe = { version = "0.0.29", features = ["user"] }
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

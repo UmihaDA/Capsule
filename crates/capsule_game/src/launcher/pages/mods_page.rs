@@ -158,7 +158,7 @@ impl ModsPage {
             let middle = Pos2::new(right - window.line.end - room / 2.0, area.center().y);
             let choice = Rect::from_center_size(middle, Vec2::new(room, window.line.height));
             self.draw_name(brush, area, choice.left(), line, texts);
-            if let Some(is_on) = self.show_choice(brush, choice, line, texts) {
+            if let Some(is_on) = show_choice(brush, choice, line, self.switches.list()[line].is_on, texts) {
                 self.switches.turn(line, is_on);
             }
         }
@@ -197,37 +197,6 @@ impl ModsPage {
         });
     }
 
-    /// Draws the two sides of what turns a mod on, and gives the one the mouse chooses.
-    fn show_choice(&self, brush: Brush, area: Rect, line: usize, texts: &InterfaceTexts) -> Option<bool> {
-        let window = &brush.look.window;
-        let is_on = self.switches.list()[line].is_on;
-        brush.fill_round(area, window.colours.well);
-        let (left, right) = area.split_left_right_at_fraction(0.5);
-        let mut chosen = None;
-        for (side, text, is_right) in [(left, "no", false), (right, "yes", true)] {
-            let is_there = is_on == is_right;
-            if is_there {
-                brush.fill_round(side.shrink(window.line.inside), window.colours.sun);
-            }
-            brush.write(Words {
-                text: texts.interface(text),
-                place: side.center(),
-                side: Side::Around,
-                lettering: &brush.look.sizes.mods.choice,
-                colour: if is_there {
-                    window.colours.ink
-                } else {
-                    window.colours.dim
-                },
-                most: side.width() - side.height() / 2.0,
-            });
-            if brush.zone(side, ("choice", line, is_right)).clicked() {
-                chosen = Some(is_right);
-            }
-        }
-        chosen
-    }
-
     /// Shows which part of a list that goes on is seen.
     fn draw_rail(&self, brush: Brush, place: ListPlace) {
         let window = &brush.look.window;
@@ -245,7 +214,7 @@ impl ModsPage {
 }
 
 /// Draws what shows the chosen line, whose screw turns.
-fn draw_bar(brush: Brush, area: Rect) {
+pub(super) fn draw_bar(brush: Brush, area: Rect) {
     let window = &brush.look.window;
     let bar = window.bar;
     let area = area.shrink2(Vec2::new(bar.margin, bar.gap / 2.0));
@@ -253,6 +222,42 @@ fn draw_bar(brush: Brush, area: Rect) {
     let place = Pos2::new(area.left() + bar.screw.side - bar.margin, area.center().y);
     let angle = brush.turned(0.0, bar.screw.turn);
     draw_screw(brush, place, bar.screw.size, angle, window.colours.sun);
+}
+
+/// Draws the launcher's yes/no choice and gives the side the player chooses.
+pub(super) fn show_choice(
+    brush: Brush,
+    area: Rect,
+    line: usize,
+    is_on: bool,
+    texts: &InterfaceTexts,
+) -> Option<bool> {
+    let window = &brush.look.window;
+    brush.fill_round(area, window.colours.well);
+    let (left, right) = area.split_left_right_at_fraction(0.5);
+    let mut chosen = None;
+    for (side, text, is_right) in [(left, "no", false), (right, "yes", true)] {
+        let is_there = is_on == is_right;
+        if is_there {
+            brush.fill_round(side.shrink(window.line.inside), window.colours.sun);
+        }
+        brush.write(Words {
+            text: texts.interface(text),
+            place: side.center(),
+            side: Side::Around,
+            lettering: &brush.look.sizes.mods.choice,
+            colour: if is_there {
+                window.colours.ink
+            } else {
+                window.colours.dim
+            },
+            most: side.width() - side.height() / 2.0,
+        });
+        if brush.zone(side, ("choice", line, is_right)).clicked() {
+            chosen = Some(is_right);
+        }
+    }
+    chosen
 }
 
 #[cfg(test)]

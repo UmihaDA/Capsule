@@ -2,6 +2,8 @@
 
 mod carried_change;
 mod computer_desk;
+mod disc_catalog;
+mod disc_check;
 mod disc_refusal;
 mod faulty_mods;
 mod file_question;

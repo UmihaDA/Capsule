@@ -50,7 +50,7 @@ fn program(disc: &Path, meeting: &OnlineSettings, screen: Option<&'static str>) 
     let online = meeting.clone();
     let loader = SessionLoader::new(move |source| {
         let start = start(&source.disc, &online);
-        let mut setup = start.setup(start.library());
+        let mut setup = start.initial_setup();
         if let Some(screen) = screen {
             setup.first = FirstActivity::screen(screen.parse()?);
         }
@@ -61,7 +61,9 @@ fn program(disc: &Path, meeting: &OnlineSettings, screen: Option<&'static str>) 
 
 /// A program that makes its games in some way, whose player keeps nothing on the disk.
 pub(super) fn program_of(disc: &Path, meeting: &OnlineSettings, loader: SessionLoader) -> Program {
-    let setup = setup_of(disc, meeting, loader);
+    let mut setup = setup_of(disc, meeting, loader);
+    // These players have already added their disc. The launcher tests exercise verification.
+    setup.settings.disc = Some(disc.to_path_buf());
     Program::new(setup, &painter().expect("a graphics card"), SHAPE)
 }
 
@@ -129,14 +131,18 @@ fn go_on(
     panic!("nothing happens: {:#?}", programs.each_ref().map(memory));
 }
 
-#[test]
-fn two_programs_play_together_then_go_back_to_their_menus() {
-    // What ends the game of the party is only written in the log.
+/// Keep diagnostics with the program under test, even when other sessions run in parallel.
+pub(super) fn program_log() -> tracing::dispatcher::DefaultGuard {
     let log = tracing_subscriber::fmt()
         .with_max_level(Level::WARN)
-        .with_test_writer();
-    // Another test may already listen, which is as good.
-    let _ = log.try_init();
+        .with_test_writer()
+        .finish();
+    tracing::subscriber::set_default(log)
+}
+
+#[test]
+fn two_programs_play_together_then_go_back_to_their_menus() {
+    let _log = program_log();
     for disc in discs() {
         let meeting = TestedMeeting::new();
         let mut programs = [(); 2].map(|()| program(&disc, meeting.choice(), None));
@@ -170,11 +176,13 @@ fn two_programs_play_together_then_go_back_to_their_menus() {
                 })
             },
         );
+        drop(meeting);
     }
 }
 
 #[test]
 fn whoever_comes_from_discord_goes_to_the_party_without_being_a_friend() {
+    let _log = program_log();
     for disc in discs() {
         let meeting = TestedMeeting::new();
         let mut programs = [None, Some("title")].map(|screen| program(&disc, meeting.choice(), screen));
@@ -213,5 +221,6 @@ fn whoever_comes_from_discord_goes_to_the_party_without_being_a_friend() {
         );
         assert_eq!(pass(&programs[0]), pass(&programs[1]));
         assert_eq!(programs[1].pass, None);
+        drop(meeting);
     }
 }

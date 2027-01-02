@@ -1,7 +1,0 @@
-# Names of the colours of the borgs.
-normal = { en = "Normal", fr = "Normale", de = "Normal", ja = "ノーマル" }
-alternate = { en = "Alternate", fr = "Alternative", de = "Alternativ", ja = "カラーチェンジ" }
-gold = { en = "Gold", fr = "Or", de = "Gold", ja = "ゴールド" }
-silver = { en = "Silver", fr = "Argent", de = "Silber", ja = "シルバー" }
-crystal = { en = "Crystal", fr = "Cristal", de = "Kristall", ja = "クリスタル" }
-black = { en = "Black", fr = "Noire", de = "Schwarz", ja = "ブラック" }

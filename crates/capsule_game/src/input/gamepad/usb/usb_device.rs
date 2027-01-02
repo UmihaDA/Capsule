@@ -9,7 +9,19 @@ use crate::input::bindings::DeviceModel;
 /// # Errors
 /// Fails when the system does not tell which devices are there.
 pub fn find(models: &[DeviceModel]) -> Result<Vec<DeviceInfo>, UsbError> {
-    let devices = nusb::list_devices().wait().map_err(UsbError::List)?;
+    let devices = match nusb::list_devices().wait() {
+        Ok(devices) => devices,
+        // A Linux guest without a USB bus has no sysfs device directory.
+        #[cfg(target_os = "linux")]
+        Err(error)
+            if error.os_error().is_some_and(|code| {
+                std::io::Error::from_raw_os_error(code as i32).kind() == std::io::ErrorKind::NotFound
+            }) =>
+        {
+            return Ok(Vec::new());
+        }
+        Err(error) => return Err(UsbError::List(error)),
+    };
     let is_wanted = |device: &DeviceInfo| {
         let (maker, model) = (Some(device.vendor_id()), Some(device.product_id()));
         models

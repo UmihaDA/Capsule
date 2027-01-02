@@ -86,7 +86,7 @@ impl PlayedSession {
     }
 
     /// Starts the game on a battle chosen in the menu.
-    pub fn chosen(library: ContentLibrary, battle: BattleSetup) -> anyhow::Result<Self> {
+    pub fn chosen(library: impl Into<Arc<ContentLibrary>>, battle: BattleSetup) -> anyhow::Result<Self> {
         let start = PlayedStart {
             first: FirstActivity::Battle { is_bare: false },
             battle,
@@ -96,7 +96,7 @@ impl PlayedSession {
         Self::start(library, start)
     }
 
-    fn start(library: ContentLibrary, start: PlayedStart) -> anyhow::Result<Self> {
+    fn start(library: impl Into<Arc<ContentLibrary>>, start: PlayedStart) -> anyhow::Result<Self> {
         let PlayedStart {
             first,
             battle,
@@ -113,7 +113,7 @@ impl PlayedSession {
             threads,
             window: PictureDefinition::ORIGINAL_SHAPE,
             shared: None,
-            library: Arc::new(library),
+            library: library.into(),
         };
         let painter = painter()?;
         let session = GameSession::new(setup, painter.scenes.models().clone())?;

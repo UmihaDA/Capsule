@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use capsule_content::asset::{AssetName, AssetReference};
 use capsule_content::definition::DefinitionKind;
@@ -33,8 +33,10 @@ const RETIMED_BORG: &str = "pl0e04";
 const STORY_TEXTS: &str = "msg00.mdt";
 const RETIMED_WAIT: [&str; 4] = ["garrison", "words", "first", "ticks"];
 
-fn libraries() -> Vec<ContentLibrary> {
-    libraries_with("none", &ContentChoices::default())
+/// Only the unmodified content is shared across tests. Each variant loads its own copy.
+fn libraries() -> &'static [ContentLibrary] {
+    static LIBRARIES: OnceLock<Vec<ContentLibrary>> = OnceLock::new();
+    LIBRARIES.get_or_init(|| libraries_with("none", &ContentChoices::default()))
 }
 
 fn libraries_with(modifications: &str, choices: &ContentChoices) -> Vec<ContentLibrary> {
@@ -72,7 +74,7 @@ fn paths_to(modifications: &str, choices: &ContentChoices, languages: &[&str]) -
 #[test]
 fn the_picture_covers_the_window() {
     let window = [1000, 700];
-    for library in libraries_with("none", &ContentChoices::default()) {
+    for library in libraries() {
         assert_eq!(library.picture.shape_in(window), window);
     }
 }
@@ -90,14 +92,14 @@ fn hint_places(library: &ContentLibrary) -> (&str, Option<&str>) {
 #[test]
 fn a_disc_of_several_languages_has_the_places_of_the_one_the_player_reads() {
     let read = |languages: &[&str]| libraries_read("none", &ContentChoices::default(), languages);
-    let english = read(&[]);
+    let english = libraries();
     let known = [
         (vec!["fr"], "garage_hints_fr", "fr"),
         (vec!["es", "de"], "garage_hints_de", "de"),
         (vec!["es"], "garage_hints", "en"),
     ];
     for (languages, places, last) in known {
-        for (library, usual) in read(&languages).iter().zip(&english) {
+        for (library, usual) in read(&languages).iter().zip(english) {
             let (usual_places, only) = hint_places(usual);
             let expected = if only.is_some() {
                 (places, Some(last))
@@ -136,6 +138,31 @@ fn every_borg_and_stage_is_usable() {
             assert!(speeds.iter().all(|value| value.is_finite()), "{id}");
             assert!(borg.health.values().flatten().all(|&health| health > 0), "{id}");
         }
+    }
+}
+
+#[test]
+fn the_us_disc_has_one_english_name_page_and_three_versus_rows() {
+    const US_DISC: &str = "GG4E08";
+    const NAME_PAGE: usize = 7 * 15;
+    const VERSUS_ROW: usize = 27;
+    for library in libraries() {
+        if library.assets.disc().image.game_id() != US_DISC {
+            continue;
+        }
+        let rows = |name: &str| &library.free_tables[&name.parse().expect("a table name")].rows;
+        let letters = rows("name_letters");
+        assert_eq!(letters.len(), 1);
+        let page = letters[0]["text"]["en"].as_str().expect("the English alphabet");
+        assert_eq!(page.chars().count(), NAME_PAGE);
+        assert!(page.contains('A') && page.contains('z') && page.contains('0'));
+        let versus = rows("versus_letters");
+        assert_eq!(versus.len(), 3);
+        for row in versus {
+            let text = row["text"]["en"].as_str().expect("a row of letters");
+            assert_eq!(text.chars().count(), VERSUS_ROW);
+        }
+        assert_eq!(rows("versus_names").len(), 4);
     }
 }
 
@@ -295,7 +322,7 @@ fn missing_sequences(library: &ContentLibrary, borg: &BorgDefinition) -> Vec<Str
 
 #[test]
 fn every_planned_attack_has_its_sequences() {
-    for library in &libraries() {
+    for library in libraries() {
         let borgs = library.borgs.iter();
         let missing: BTreeMap<_, _> = borgs
             .map(|(id, borg)| (id.as_str(), missing_sequences(library, borg)))
@@ -371,7 +398,7 @@ fn every_action_plays_what_its_borg_has() {
             .iter()
             .filter(|(_, borg)| !borg.sequences.is_empty());
         let missing: BTreeMap<_, _> = borgs
-            .map(|(id, borg)| (id.as_str(), missing_poses(&library, borg)))
+            .map(|(id, borg)| (id.as_str(), missing_poses(library, borg)))
             .filter(|(_, missing)| !missing.is_empty())
             .collect();
         assert!(missing.is_empty(), "{missing:#?}");
@@ -676,7 +703,7 @@ fn forget_wait(borg: &mut BorgDefinition) {
 #[test]
 fn every_region_moves_its_borgs_the_same_way() {
     let recipes: DefinitionId = "borg_recipes".parse().expect("valid identifier");
-    let mut libraries = libraries();
+    let mut libraries = libraries_with("none", &ContentChoices::default());
     for library in &mut libraries {
         for borg in library.borgs.values_mut() {
             borg.name.0.clear();

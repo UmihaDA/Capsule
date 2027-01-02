@@ -14,8 +14,8 @@ const MODIFICATIONS_FOLDER: &str = "mods";
 /// Where the content is.
 #[derive(Debug, Clone, Args)]
 pub struct ContentOptions {
-    /// Disc image of the player.
-    #[arg(long, global = true, env = "CAPSULE_DISC", value_name = "FILE")]
+    /// Disc image, extracted folder, ZIP or 7z archive. Append an inner path to select one disc.
+    #[arg(long, global = true, env = "CAPSULE_DISC", value_name = "PATH")]
     pub disc: Option<PathBuf>,
     /// Files shipped with the game.
     #[arg(long, global = true, env = "CAPSULE_CONTENT", value_name = "FOLDER")]

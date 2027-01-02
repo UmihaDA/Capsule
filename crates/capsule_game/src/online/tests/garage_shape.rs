@@ -24,7 +24,7 @@ fn the_garage_has_the_shape_of_the_original_when_others_play_too() {
             let setup = SessionSetup {
                 first: FirstActivity::screen(SCREEN.parse().expect("a valid name")),
                 shared,
-                ..start.setup(start.library())
+                ..start.initial_setup()
             };
             let session = GameSession::new(setup, models.clone());
             session.unwrap_or_else(|error| panic!("{error:?}")).shape()

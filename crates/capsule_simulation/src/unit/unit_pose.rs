@@ -62,8 +62,8 @@ impl UnitPose {
         Self::planted(profile, state, None)
     }
 
-    /// The pose of a unit whose feet something puts on the ground.
-    pub(crate) fn planted(profile: &UnitProfile, state: &UnitState, planter: Option<&FootPlanter>) -> Self {
+    /// What the clips ask of the body before aiming, planting the feet and moving individual joints.
+    pub(crate) fn layers<'a>(profile: &'a UnitProfile, state: &'a UnitState) -> Vec<PoseLayer<'a>> {
         let borg = &profile.borg;
         let turn = state.torso_turn;
         let group = |name: &str| borg.joint_groups.get(name).map(Vec::as_slice);
@@ -85,6 +85,13 @@ impl UnitPose {
         if let Some((animation, covers_legs)) = state.upper_animation() {
             layers.push(layer(profile, turn, animation, slots.filter(|_| !covers_legs)));
         }
+        layers
+    }
+
+    /// The pose of a unit whose feet something puts on the ground.
+    pub(crate) fn planted(profile: &UnitProfile, state: &UnitState, planter: Option<&FootPlanter>) -> Self {
+        let borg = &profile.borg;
+        let layers = Self::layers(profile, state);
         let shown = Self::shown_parts(profile, state);
         let placement = state.placement();
         let vertical = placement
@@ -522,6 +529,68 @@ mod tests {
             size: 1.0,
             ..UnitState::default()
         }
+    }
+
+    /// Enough joints for a single moving one to leave nine tenths of the body at rest.
+    fn many_joints() -> UnitProfile {
+        let mut profile = profile(HEIGHT);
+        let skeleton = Arc::make_mut(&mut profile.skeleton);
+        let child = skeleton.joints[HEAD].clone();
+        skeleton.joints.resize(11, child);
+        skeleton.slots = (0..skeleton.joints.len()).collect();
+        profile
+    }
+
+    #[test]
+    fn a_pose_may_start_at_rest_but_must_follow_even_a_single_moving_joint() {
+        use capsule_model::animation::{Interpolation, JointTracks, Keyframe};
+
+        let mut profile = many_joints();
+        let clip = profile.clips.get_mut("stand").expect("a clip");
+        let animation = Arc::make_mut(&mut clip.animation);
+        animation.length = 1.0;
+        let mut head = JointTracks::default();
+        let key = |frame, value| Keyframe {
+            frame,
+            value,
+            arriving: 0.0,
+            leaving: 0.0,
+            interpolation: Interpolation::Linear,
+        };
+        head.translation.axes[1].keys = vec![key(0.0, HEIGHT), key(1.0, HEIGHT * 0.5)];
+        animation.tracks.insert(HEAD, head);
+        let mut state = unit();
+        state.body.animation.start("stand".into(), clip);
+        let first = UnitPose::new(&profile, &state);
+        assert!(!first.is_stiff(&profile, &state));
+        state.body.animation.advance(1.0);
+        assert!(first.is_stiff(&profile, &state));
+        let moved = UnitPose::new(&profile, &state);
+        assert!(!moved.is_stiff(&profile, &state));
+        profile.clips.clear();
+        assert!(first.is_stiff(&profile, &state));
+    }
+
+    #[test]
+    fn only_the_driver_has_a_pose_while_two_units_are_joined() {
+        let profile = many_joints();
+        let mut state = unit();
+        let pose = UnitPose::new(&profile, &state);
+        assert!(pose.is_stiff(&profile, &state));
+        state.follow(&unit());
+        assert!(!pose.is_stiff(&profile, &state));
+    }
+
+    #[test]
+    fn a_hull_with_independent_guns_needs_no_clip_unless_it_has_animations() {
+        let mut profile = many_joints();
+        let gun = toml::from_str("joints = [{ joint = 2, holder = 1 }]").expect("a gun");
+        profile.borg.guns.insert("turret".into(), gun);
+        let state = unit();
+        let pose = UnitPose::new(&profile, &state);
+        assert!(pose.is_stiff(&profile, &state));
+        profile.clips.clear();
+        assert!(!pose.is_stiff(&profile, &state));
     }
 
     fn place(profile: &UnitProfile, unit: &UnitState, slot: usize) -> Vec3 {

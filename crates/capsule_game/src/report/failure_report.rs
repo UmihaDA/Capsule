@@ -1,6 +1,5 @@
 use std::any::Any;
 use std::backtrace::Backtrace;
-use std::io;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
 
@@ -36,7 +35,9 @@ fn panic_text(panic: &(dyn Any + Send)) -> &str {
 /// `has_window` tells whether the player sees the program in a window, and not in a console.
 pub fn report_failure(failure: &anyhow::Error, log: Option<&Path>, has_window: bool) {
     error!("stopped: {failure:?}");
-    if has_window || !has_console() {
+    #[cfg(windows)]
+    let has_window = has_window || !has_console();
+    if has_window {
         let log = log.map_or_else(String::new, |log| format!("\n\n{}", log.display()));
         show(&format!("{failure:#}{log}"));
     }
@@ -44,11 +45,14 @@ pub fn report_failure(failure: &anyhow::Error, log: Option<&Path>, has_window: b
 
 /// Tells what is wrong with the command line, or shows the help it asks for, and gives the code of the end.
 pub fn report_usage(usage: &clap::Error) -> i32 {
-    if has_console() {
-        // Nothing more can be done when the console refuses the text.
-        let _ = usage.print();
-    } else {
+    #[cfg(windows)]
+    if !has_console() {
         show(&usage.to_string());
+        return usage.exit_code();
+    }
+    if let Err(error) = usage.print() {
+        eprintln!("cannot print command line help: {error}");
+        return 1;
     }
     usage.exit_code()
 }
@@ -61,18 +65,13 @@ fn show(message: &str) {
         .show();
 }
 
-/// Whether what the program writes goes somewhere.
+/// A Windows GUI process can start without standard handles.
 #[cfg(windows)]
 fn has_console() -> bool {
+    use std::io;
     use std::os::windows::io::AsRawHandle;
-    !io::stderr().as_raw_handle().is_null()
-}
 
-/// Whether what the program writes goes somewhere.
-#[cfg(not(windows))]
-fn has_console() -> bool {
-    use std::io::IsTerminal;
-    io::stderr().is_terminal()
+    !io::stderr().as_raw_handle().is_null()
 }
 
 #[cfg(test)]

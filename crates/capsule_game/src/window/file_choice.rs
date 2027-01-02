@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use capsule_content::definition::form::FileSort;
+use capsule_disc::image::DISC_EXTENSIONS;
 use rfd::AsyncFileDialog;
 use winit::window::Window;
 
@@ -16,7 +17,7 @@ const DIALOG: &str = "file dialog";
 /// Files the player can choose among: their name, and the endings of their names.
 type FileKind = (&'static str, &'static [&'static str]);
 
-const DISCS: FileKind = ("GameCube", &["iso", "gcm", "ciso", "gcz", "rvz"]);
+const DISCS: FileKind = ("GameCube", DISC_EXTENSIONS);
 const PICTURES: FileKind = ("PNG, TGA, BMP, JPEG", &["png", "tga", "bmp", "jpg", "jpeg"]);
 const COPIES: FileKind = ("PNG", &["png"]);
 const MUSICS: FileKind = ("MP3, OGG, FLAC, WAV, ADX", &["mp3", "ogg", "flac", "wav", "adx"]);
@@ -30,7 +31,7 @@ const WHOLE_PICTURES: FileKind = ("PNG, JPEG, BMP, WebP", &["png", "jpg", "jpeg"
 const WHOLE_MODELS: FileKind = ("GLB, FBX, ARC", &["glb", "fbx", "arc", "arz"]);
 const MODEL_COPIES: [FileKind; 3] = [("GLB", &["glb"]), ("FBX", &["fbx"]), ("ARC", &["arc"])];
 
-/// Opens the window of the system that chooses a file or a folder, while the pictures go on.
+/// Asks for one or more discs, or a single file or folder for an editor.
 ///
 /// # Errors
 /// Fails when the system refuses another thread.
@@ -38,7 +39,7 @@ pub fn choose_file(
     window: &Window,
     title: &str,
     question: &FileQuestion,
-) -> anyhow::Result<Pending<Option<PathBuf>>> {
+) -> anyhow::Result<Pending<Vec<PathBuf>>> {
     let dialog = |(name, endings): FileKind| {
         let dialog = AsyncFileDialog::new().set_parent(window).set_title(title);
         dialog.add_filter(name, endings)
@@ -50,7 +51,10 @@ pub fn choose_file(
             .pick_folder()
     };
     match question {
-        FileQuestion::Disc => wait(dialog(DISCS).pick_file()),
+        FileQuestion::Disc => {
+            let files = dialog(DISCS).pick_files();
+            wait(async move { files.await.unwrap_or_default() })
+        }
         FileQuestion::Content(ContentQuestion { file, .. }) => wait(match file.sort {
             FileSort::Sound => dialog(MUSICS).pick_file(),
             FileSort::Picture => dialog(WHOLE_PICTURES).pick_file(),
@@ -87,9 +91,14 @@ pub fn choose_file(
 }
 
 /// Waits for the choice in another thread.
-fn wait(
-    choice: impl Future<Output = Option<rfd::FileHandle>> + Send + 'static,
-) -> anyhow::Result<Pending<Option<PathBuf>>> {
-    let wait = move || pollster::block_on(choice).map(|file| file.path().to_owned());
+fn wait<Files: IntoIterator<Item = rfd::FileHandle>>(
+    choice: impl Future<Output = Files> + Send + 'static,
+) -> anyhow::Result<Pending<Vec<PathBuf>>> {
+    let wait = move || {
+        pollster::block_on(choice)
+            .into_iter()
+            .map(|file| file.path().to_owned())
+            .collect()
+    };
     Ok(Pending::start(DIALOG, wait)?)
 }

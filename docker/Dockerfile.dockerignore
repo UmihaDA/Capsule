@@ -1,0 +1,37 @@
+**
+!Cargo.toml
+!Cargo.lock
+!LICENSE
+
+# Cargo resolves every workspace manifest and its target entry points.
+!crates/*/Cargo.toml
+!crates/capsule_game/build.rs
+!crates/*/src/lib.rs
+!crates/*/src/main.rs
+!scripts/desktop/Cargo.toml
+!scripts/desktop/src/main.rs
+
+!crates/capsule_network/src/**/*.rs
+!crates/capsule_update/src/**/*.rs
+!crates/capsule_server/src/**/*.rs
+!crates/capsule_server/settings/server.toml
+!crates/capsule_server/settings/tournaments/express.toml
+
+# Only the runtime files of the bundled mod.
+!server_mods/g_blue/mod.toml
+!server_mods/g_blue/content/borgs/g_blue.toml
+!server_mods/g_blue/content/commanders/g_blue.toml
+!server_mods/g_blue/content/dyes/g_blue.toml
+!server_mods/g_blue/content/minds/fighter.toml
+!server_mods/g_blue/content/missions/g_blue.toml
+!server_mods/g_blue/content/screens/campaign.toml
+!server_mods/g_blue/content/screens/campaign_battle.toml
+!server_mods/g_blue/content/stages/bathroom.toml
+!server_mods/g_blue/content/tables/borg_list.toml
+!server_mods/g_blue/content/voices/g_blue.toml
+!server_mods/g_blue/assets/bathroom.glb
+!server_mods/g_blue/assets/bathroom_ceiling.glb
+!server_mods/g_blue/assets/bathroom_floor.glb
+!server_mods/g_blue/assets/bathroom_picture.glb
+!server_mods/g_blue/assets/bathroom_walls.glb
+!server_mods/g_blue/assets/g_blue_head.glb

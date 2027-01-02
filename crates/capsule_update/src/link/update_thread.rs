@@ -5,7 +5,7 @@ use iroh::Endpoint;
 use tokio::runtime;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::oneshot;
-use tokio::time::{sleep, timeout};
+use tokio::time::sleep;
 use tracing::{debug, info, warn};
 
 use super::update_order::UpdateOrder;
@@ -14,8 +14,8 @@ use crate::download::{NeededFile, UpdateCall, UpdateFault, UpdateSource};
 use crate::placing::{GameFolder, UpdateLock, UpdatePlan};
 use crate::release::{PlatformName, Release, VERSION_FILE, VersionNumber, write_whole};
 
-/// Longest time spent to tell the server that the player goes, which nothing waits for.
-const FAREWELL_TIME: Duration = Duration::from_secs(5);
+/// Time allowed for remaining runtime tasks after the endpoint has closed.
+const SHUTDOWN_TIME: Duration = Duration::from_secs(5);
 /// Time between two tries to remove the former program, which may still be ending.
 const TIDY_REST: Duration = Duration::from_millis(250);
 /// Most tries, the next start of the game having others.
@@ -37,7 +37,7 @@ impl UpdateThread {
         match runtime {
             Ok(runtime) => {
                 runtime.block_on(self.live(gone));
-                runtime.shutdown_timeout(FAREWELL_TIME);
+                runtime.shutdown_timeout(SHUTDOWN_TIME);
             }
             Err(error) => warn!("nothing can look for the next release: {error}"),
         }
@@ -57,8 +57,7 @@ impl UpdateThread {
             () = self.serve(&endpoint, &own) => {}
             _ = gone => {}
         }
-        // The server finds out by itself if it does not hear it.
-        let _ = timeout(FAREWELL_TIME, endpoint.close()).await;
+        endpoint.close().await;
     }
 
     /// Finds the next release, then does what the player asks with it.

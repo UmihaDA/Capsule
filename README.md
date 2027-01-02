@@ -21,19 +21,19 @@ A PC port of **Gotcha Force** (GameCube, Capcom, 2003), with its engine rewritte
 
 ## What you need
 
-- Windows 10 or 11, 64 bits
-- A graphics card that supports Vulkan or DirectX 12
-- A disc image of the Japanese (`GG4J08`) or European (`GG4P08`) edition, as ISO, GCM, CISO, GCZ or RVZ
-
-The American edition is not supported.
+- Windows, Linux or macOS on x86-64 or ARM64
+- A graphics card that supports Vulkan, DirectX 12 or Metal
+- Your own US (`GG4E08`), Japanese (`GG4J08`) or European (`GG4P08`) disc
 
 ## Playing
 
-1. Start `capsule.exe`.
-2. Choose your disc image.
+1. Start Capsule.
+2. Add your disc images and choose your region. Use **Advanced** to pick a specific copy.
 3. Press **Play**.
 
-Your saves and your settings are in `%APPDATA%\Capsule\config`.
+Capsule reads ISO, GCM, CISO, GCZ, RVZ and extracted discs (`sys/boot.bin`), including nested ZIP and 7z archives.
+
+Your saves and settings are in the system configuration folder (`%APPDATA%\Capsule\config` on Windows).
 
 ### Keyboard and mouse
 
@@ -56,21 +56,15 @@ The controls can be changed in the options.
 
 ## Building
 
-You need [Rust](https://rustup.rs) 1.96 or later, with the C++ build tools of Visual Studio on Windows.
+You need [Rust](https://rustup.rs) 1.96 or later and the C++ build tools for your system.
+Set `CAPSULE_TEST_DISCS` to the path of your disc to include it in the tests.
 
-```
-cargo build --release -p capsule_game
-cargo run --release -p capsule_game -- --disc "path/to/your/disc.iso"
-```
-
-`cargo run --release -p capsule_game -- --help` lists every option.
-
-Many tests read a real disc. Give them yours:
-
-```powershell
-$env:CAPSULE_TEST_DISCS = "path\to\your\disc.iso"
-cargo test
-```
+| Command | What it does |
+| --- | --- |
+| `cargo build --release --locked -p capsule_game` | Build the game |
+| `cargo run --release -p capsule_game -- --help` | List the game options |
+| `cargo test --release --locked --workspace` | Run the tests |
+| `cargo run --release --locked -p capsule_desktop -- --number 2027.1.2.1` | Test and package the game and server for this computer in `target/dist` |
 
 ## Mods
 
@@ -103,12 +97,15 @@ Mods are for solo play and local co-op. Online, everybody plays with the same co
 
 The server keeps the accounts, the ranking and the tournaments, and gives the updates. Players never have to open a port.
 
-```
-cargo build --release -p capsule_server
-capsule-server --data=data --port=25599
-```
+| Command | What it does |
+| --- | --- |
+| `cargo build --release --locked -p capsule_server` | Build the server |
+| `capsule-server --data=data --port=25599` | Start the server |
+| `docker build -f docker/Dockerfile -t capsule-server .` | Build the server image |
+| `docker run --rm -p 25599:25599/udp -v capsule-data:/data capsule-server` | Start it with persistent data |
 
-Keep the `data` folder private: it holds the secret key of the server and the accounts.
+Keep the data folder or volume private.
+It holds the server key and the accounts.
 
 ## How the project is laid out
 

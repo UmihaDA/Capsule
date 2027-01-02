@@ -173,7 +173,7 @@ fn come_back(discs: [&Path; 2], stay: Stay<'_>) {
     saved.set("campaign".to_owned(), campaign);
     let setup = SessionSetup {
         saved: saved.into(),
-        ..second.setup(second.library())
+        ..second.initial_setup()
     };
     let first = ComputerStart {
         game: stay.game,
