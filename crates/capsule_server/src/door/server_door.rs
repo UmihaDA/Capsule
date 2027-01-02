@@ -73,7 +73,19 @@ impl ServerDoor {
     ///
     /// # Errors
     /// Fails when the players cannot be remembered.
-    pub async fn run(mut self, mut orders: UnboundedReceiver<ConsoleOrder>) -> Result<(), DoorError> {
+    pub async fn run(mut self, orders: UnboundedReceiver<ConsoleOrder>) -> Result<(), DoorError> {
+        let result = self.serve(orders).await;
+        info!("the server stops");
+        self.lines.clear();
+        drop(self.guests);
+        if timeout(FAREWELL_TIME, self.house).await.is_err() {
+            warn!("the house did not stop in time");
+        }
+        self.endpoint.close().await;
+        result
+    }
+
+    async fn serve(&mut self, mut orders: UnboundedReceiver<ConsoleOrder>) -> Result<(), DoorError> {
         let mut has_owner = true;
         loop {
             tokio::select! {
@@ -92,12 +104,6 @@ impl ServerDoor {
             self.hall.follow_time(&self.moment())?;
             self.deliver()?;
         }
-        info!("the server stops");
-        self.lines.clear();
-        drop(self.guests);
-        // Those who have not heard it find out by themselves.
-        let _ = timeout(FAREWELL_TIME, self.house).await;
-        let _ = timeout(FAREWELL_TIME, self.endpoint.close()).await;
         Ok(())
     }
 
