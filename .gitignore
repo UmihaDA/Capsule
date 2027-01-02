@@ -3,6 +3,11 @@
 *.iso
 *.gcm
 *.rvz
+*.gcz
+*.ciso
+*.zip
+*.7z
+**/sys/boot.bin
 *.dol
 *.afs
 *.pzz
