@@ -61,7 +61,7 @@ fn the_machine_plays_the_whole_campaign() {
 #[test]
 #[ignore = "loads hundreds of battles"]
 fn every_battle_starts() {
-    warning_log::listen();
+    let log = warning_log::listen();
     for disc in discs() {
         let game = PlayedSession::new(&disc, "title", 1);
         let mut game = game.unwrap_or_else(|error| panic!("{error:?}"));
@@ -80,7 +80,7 @@ fn every_battle_starts() {
                 result.unwrap_or_else(|error| panic!("{}: {error:?}", start.mission));
             }
             assert!(running > FIRST_TICKS, "{} never starts", start.mission);
-            let warnings = warning_log::take();
+            let warnings = log.take();
             assert!(warnings.is_empty(), "{}: {warnings:?}", start.mission);
         }
     }
@@ -92,14 +92,14 @@ fn play(plan: CampaignPlan) {
 
 /// Plays the campaign on each disc, with what is changed in what the game knows.
 fn play_with(plan: CampaignPlan, change: impl Fn(&mut ContentLibrary)) {
-    warning_log::listen();
+    let log = warning_log::listen();
     for disc in discs() {
         let mut library = library(&disc).unwrap_or_else(|error| panic!("{error:?}"));
         change(&mut library);
         let game = PlayedSession::watched(library, "title", plan.seed);
         let mut player = CampaignPlayer::new(game.unwrap_or_else(|error| panic!("{error:?}")), plan);
         let result = player.play();
-        let warnings = warning_log::take();
+        let warnings = log.take();
         println!("{}\n{}", player.record(), warnings.join("\n"));
         result.unwrap_or_else(|error| panic!("{error:?}"));
         assert!(warnings.is_empty());

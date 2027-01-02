@@ -33,7 +33,7 @@ const KEPT: &str = r#"#{
 
 /// The first battles of the campaign of a mode, which leaves the one of the player alone. Gives the opened screens.
 fn play_mode(mode: &str) {
-    warning_log::listen();
+    let log = warning_log::listen();
     for disc in discs() {
         let mut library = library_of_modes(&disc);
         make_frail(&mut library);
@@ -53,7 +53,7 @@ fn play_mode(mode: &str) {
         };
         let mut player = CampaignPlayer::new(game, plan);
         let result = player.play_battles(BATTLES);
-        let warnings = warning_log::take();
+        let warnings = log.take();
         println!("{mode}:\n{}\n{}", player.record(), warnings.join("\n"));
         result.unwrap_or_else(|error| panic!("{mode}: {error:?}"));
         assert!(warnings.is_empty());

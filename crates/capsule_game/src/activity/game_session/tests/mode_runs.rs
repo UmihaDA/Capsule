@@ -191,7 +191,7 @@ fn end_short_run(mode: &str, players: usize, battles: Range<INT>) {
 
 /// Plays a run with other settings, which ends after some `battles`.
 fn end_run(mode: &str, players: usize, battles: Range<INT>, settings: &[(&str, &str)]) {
-    warning_log::listen();
+    let log = warning_log::listen();
     for disc in discs() {
         let mut library = library_of_modes(&disc);
         assert!(
@@ -203,7 +203,7 @@ fn end_run(mode: &str, players: usize, battles: Range<INT>, settings: &[(&str, &
         let record = play_run(library, mode, players, 1);
         println!("{mode}: {record}");
         assert!(battles.contains(&record.battles), "{mode}: {record}");
-        let warnings = warning_log::take();
+        let warnings = log.take();
         assert!(warnings.is_empty(), "{mode}: {warnings:?}");
     }
 }
