@@ -35,7 +35,7 @@ pub enum AssetError {
         name: AssetName,
         /// The failure.
         #[source]
-        source: DiscImageError,
+        source: Box<DiscImageError>,
     },
     /// The compressed file is damaged.
     #[error("cannot expand `{name}` of {origin}")]

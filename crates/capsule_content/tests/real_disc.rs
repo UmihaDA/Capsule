@@ -140,6 +140,31 @@ fn every_borg_and_stage_is_usable() {
 }
 
 #[test]
+fn the_us_disc_has_one_english_name_page_and_three_versus_rows() {
+    const US_DISC: &str = "GG4E08";
+    const NAME_PAGE: usize = 7 * 15;
+    const VERSUS_ROW: usize = 27;
+    for library in libraries() {
+        if library.assets.disc().image.game_id() != US_DISC {
+            continue;
+        }
+        let rows = |name: &str| &library.free_tables[&name.parse().expect("a table name")].rows;
+        let letters = rows("name_letters");
+        assert_eq!(letters.len(), 1);
+        let page = letters[0]["text"]["en"].as_str().expect("the English alphabet");
+        assert_eq!(page.chars().count(), NAME_PAGE);
+        assert!(page.contains('A') && page.contains('z') && page.contains('0'));
+        let versus = rows("versus_letters");
+        assert_eq!(versus.len(), 3);
+        for row in versus {
+            let text = row["text"]["en"].as_str().expect("a row of letters");
+            assert_eq!(text.chars().count(), VERSUS_ROW);
+        }
+        assert_eq!(rows("versus_names").len(), 4);
+    }
+}
+
+#[test]
 fn some_borgs_shoot_more_at_each_level() {
     /// Borgs of the disc whose level or colour changes what they shoot.
     const GROWING_BORGS: usize = 35;
