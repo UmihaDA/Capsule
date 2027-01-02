@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Component, Path};
 use std::process::Command;
@@ -7,20 +8,15 @@ use anyhow::{Context, Result, ensure};
 use crate::build::capture;
 
 const EXTENSIONS: &[&str] = &["glb", "ico", "png", "rhai", "safetensors", "toml", "ttf", "txt"];
-const LANGUAGE_TABLES: &[&str] = &[
-    "content/definitions/texts/languages/en.toml",
-    "content/definitions/texts/languages/fr.toml",
-    "content/definitions/texts/languages/de.toml",
-    "content/definitions/texts/languages/ja.toml",
-];
-const TOPIC_TABLES: &[&str] = &[
-    "content/definitions/texts/choices.toml",
-    "content/definitions/texts/colours.toml",
-    "content/definitions/texts/controls.toml",
-    "content/definitions/texts/discs.toml",
-    "content/definitions/texts/fields.toml",
-    "content/definitions/texts/interface.toml",
-    "content/definitions/texts/movements.toml",
+const LANGUAGES: &[&str] = &["de", "en", "fr", "ja"];
+const TEXT_CATEGORIES: &[&str] = &[
+    "choices",
+    "colours",
+    "controls",
+    "discs",
+    "fields",
+    "interface",
+    "movements",
 ];
 
 pub(super) fn stage(root: &Path, client: &Path, server: &Path) -> Result<()> {
@@ -41,18 +37,32 @@ pub(super) fn stage(root: &Path, client: &Path, server: &Path) -> Result<()> {
             )
         };
         let mut files = listing(&["--", folder])?;
-        // Local builds can include disc profiles and translations before they are added to Git.
         if folder == "content" {
-            let mut paths = vec![
+            require_translations(root, &files)?;
+            // Local builds can include new disc profiles before they are added to Git.
+            files.push_str(&listing(&[
                 "--others",
                 "--exclude-standard",
                 "--",
                 "content/regions/gg4?08.toml",
-            ];
-            paths.extend_from_slice(LANGUAGE_TABLES);
-            files.push_str(&listing(&paths)?);
+            ])?);
         }
         copy_files(root, folder, &destination, &files)?;
+    }
+    Ok(())
+}
+
+fn require_translations(root: &Path, files: &str) -> Result<()> {
+    let tracked: BTreeSet<_> = files.split_terminator('\0').collect();
+    for category in TEXT_CATEGORIES {
+        for language in LANGUAGES {
+            let name = format!("content/definitions/texts/{category}/{language}.toml");
+            ensure!(
+                tracked.contains(name.as_str()),
+                "Missing tracked translation {name}"
+            );
+            ensure!(root.join(&name).is_file(), "Missing translation file {name}");
+        }
     }
     Ok(())
 }
@@ -64,10 +74,6 @@ fn copy_files(root: &Path, folder: &str, destination: &Path, files: &str) -> Res
         !source.is_symlink() && absolute.starts_with(root.canonicalize()?),
         "Invalid folder {folder}"
     );
-    let languages_ready = folder == "content"
-        && LANGUAGE_TABLES.iter().all(|&language| {
-            files.split_terminator('\0').any(|name| name == language) && root.join(language).is_file()
-        });
     for name in files.split_terminator('\0') {
         let relative = Path::new(name).strip_prefix(folder)?;
         if relative.components().any(|part| part.as_os_str() == "source") {
@@ -85,10 +91,6 @@ fn copy_files(root: &Path, folder: &str, destination: &Path, files: &str) -> Res
             .unwrap_or_default();
         ensure!(EXTENSIONS.contains(&extension), "Unexpected runtime file {name}");
         let path = source.join(relative);
-        // Git can still list deleted topic tables while the translations are unstaged.
-        if languages_ready && TOPIC_TABLES.contains(&name) && !path.is_symlink() && !path.try_exists()? {
-            continue;
-        }
         ensure!(
             !path.is_symlink() && path.canonicalize()?.starts_with(&absolute),
             "Runtime file outside {folder} at {name}"
@@ -124,41 +126,37 @@ mod tests {
     }
 
     #[test]
-    fn a_complete_language_set_can_replace_deleted_topic_tables_before_staging() -> Result<()> {
+    fn every_text_category_has_a_tracked_file_for_each_language() -> Result<()> {
         let workspace = tempfile::tempdir()?;
         let root = workspace.path();
         let staging = root.join("staging");
-        fs::create_dir_all(root.join("content/definitions/texts/languages"))?;
-        let topics = TOPIC_TABLES.join("\0");
-        let languages = LANGUAGE_TABLES.join("\0");
-        let files = format!("{topics}\0{languages}\0");
-        for language in LANGUAGE_TABLES {
-            fs::write(root.join(language), language)?;
+        let mut paths = Vec::new();
+        for category in TEXT_CATEGORIES {
+            let folder = format!("content/definitions/texts/{category}");
+            fs::create_dir_all(root.join(&folder))?;
+            for language in LANGUAGES {
+                let path = format!("{folder}/{language}.toml");
+                fs::write(root.join(&path), &path)?;
+                paths.push(path);
+            }
         }
-        fs::write(root.join(TOPIC_TABLES[0]), "retained")?;
+        assert_eq!(paths.len(), 28);
+        let files = paths.join("\0");
+        require_translations(root, &files)?;
         copy_files(root, "content", &staging, &files)?;
-        let texts = staging.join("definitions/texts");
-        assert_eq!(fs::read_to_string(texts.join("choices.toml"))?, "retained");
-        assert_eq!(fs::read_dir(texts.join("languages"))?.count(), 4);
-        for language in LANGUAGE_TABLES {
-            let relative = Path::new(language).strip_prefix("content")?;
-            assert_eq!(fs::read_to_string(staging.join(relative))?, *language);
+        for path in &paths {
+            let relative = Path::new(path).strip_prefix("content")?;
+            assert_eq!(fs::read_to_string(staging.join(relative))?, *path);
         }
-        let missing = format!("{files}content/definitions/texts/other.toml\0");
-        assert!(copy_files(root, "content", &staging, &missing).is_err());
-        Ok(())
-    }
-
-    #[test]
-    fn incomplete_translations_do_not_excuse_missing_topics() -> Result<()> {
-        let workspace = tempfile::tempdir()?;
-        let root = workspace.path();
-        fs::create_dir_all(root.join("content/definitions/texts/languages"))?;
-        for language in &LANGUAGE_TABLES[1..] {
-            fs::write(root.join(language), language)?;
+        for path in &paths {
+            let incomplete = files.replace(path, "");
+            let untracked = require_translations(root, &incomplete).expect_err("not in Git");
+            assert!(untracked.to_string().contains(path));
+            fs::remove_file(root.join(path))?;
+            let missing = require_translations(root, &files).expect_err("missing from disk");
+            assert!(missing.to_string().contains(path));
+            fs::write(root.join(path), path)?;
         }
-        let files = format!("{}\0{}", TOPIC_TABLES[0], LANGUAGE_TABLES[1..].join("\0"));
-        assert!(copy_files(root, "content", &root.join("staging"), &files).is_err());
         Ok(())
     }
 
