@@ -12,6 +12,7 @@ use capsule_simulation::unit::{UnitSound, UnitWords};
 use glam::{Vec2, Vec3, Vec3Swizzles};
 
 use crate::duel::{Duel, attack_every};
+use crate::shooting::{SHOOTER, SHOT, Shot, shooter_of};
 use crate::support::{Spawner, battle_in, libraries};
 
 const FORTRESS: &str = "pl0e04";
@@ -202,6 +203,40 @@ fn the_button_of_the_targets_goes_through_the_low_towers_of_a_fortress_and_its_c
         once.sort_unstable();
         let all: Vec<_> = [None].into_iter().chain(LOW.map(Some)).collect();
         assert_eq!(once, all);
+    }
+}
+
+#[test]
+fn an_ice_pillar_rises_under_the_tower_the_player_aims_at() {
+    const SHOOTING_TICKS: u32 = 60;
+    for library in libraries() {
+        let give_pillar = |borg: &mut BorgDefinition| {
+            *borg = shooter_of(library, Shot("pl0b01", "shot_charged"));
+            borg.resilience.reaction = ReactionStyle::Unmoved;
+            let pillar = borg.projectiles.get_mut(SHOT).expect("a pillar");
+            pillar.follows_from_afar = true;
+        };
+        let (battle, [fortress, shooter]) = foes_of(library, SHOOTER, [&|_| {}, &give_pillar]);
+        let position = shooter.position + Vec3::Z * DISTANCE;
+        let mut duel = Duel::against(battle, UnitSpawn { position, ..shooter }, fortress, 0.0);
+        if duel.battle.thing_aimed_at(duel.fighter).is_none() {
+            duel.run(1, |_| UnitCommand {
+                next_target: true,
+                ..UnitCommand::default()
+            });
+            duel.run(1, |_| UnitCommand::default());
+        }
+        let arrival = (0..SHOOTING_TICKS).find_map(|tick| {
+            let tower = duel.battle.thing_aimed_at(duel.fighter).expect("a tower");
+            assert!(tower.name.starts_with("towers"));
+            let place = tower.position.xz();
+            duel.run(1, |_| attack_every(SHOOTING_TICKS)(tick));
+            let mut things = duel.battle.projectiles().iter();
+            let shot = things.find(|thing| thing.owner == duel.fighter && thing.name == SHOT)?;
+            Some((place, shot.position.xz()))
+        });
+        let (tower, pillar) = arrival.expect("a pillar rises");
+        assert_eq!(pillar, tower);
     }
 }
 

@@ -11,11 +11,13 @@ endures = ["strikes", "walls", "limits", "time", "health"]
 [phases.rises.enter]
 is_still = "true"
 "own.place" = """
-if projectile.has_target {
-    projectile.target.position
-} else {
+if !projectile.has_target {
     let place = projectile.owner.at_joint(0, vector(0, 0, projectile.extra.ahead));
     vector(place.x, projectile.owner.position.y, place.z)
+} else if projectile.goal.is_thing {
+    projectile.goal.place
+} else {
+    projectile.target.position
 }
 """
 "own.top" = """
