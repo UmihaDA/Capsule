@@ -40,8 +40,12 @@ impl PlayerLink {
         let (told, news) = channel();
         let call = Arc::new(Notify::new());
         let called = Arc::clone(&call);
+        let log = tracing::dispatcher::get_default(Clone::clone);
         let thread = thread::Builder::new().name(THREAD.to_owned());
-        let thread = thread.spawn(move || LinkThread::follow(entry, &obeyed, called, &told));
+        let thread = thread.spawn(move || {
+            let _guard = tracing::dispatcher::set_default(&log);
+            LinkThread::follow(entry, &obeyed, called, &told);
+        });
         thread.map_err(LinkError::Thread)?;
         Ok(Self {
             orders: Some(orders),

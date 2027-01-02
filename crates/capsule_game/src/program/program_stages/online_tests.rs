@@ -129,14 +129,18 @@ fn go_on(
     panic!("nothing happens: {:#?}", programs.each_ref().map(memory));
 }
 
-#[test]
-fn two_programs_play_together_then_go_back_to_their_menus() {
-    // What ends the game of the party is only written in the log.
+/// Keep diagnostics with the program under test, even when other sessions run in parallel.
+pub(super) fn program_log() -> tracing::dispatcher::DefaultGuard {
     let log = tracing_subscriber::fmt()
         .with_max_level(Level::WARN)
-        .with_test_writer();
-    // Another test may already listen, which is as good.
-    let _ = log.try_init();
+        .with_test_writer()
+        .finish();
+    tracing::subscriber::set_default(log)
+}
+
+#[test]
+fn two_programs_play_together_then_go_back_to_their_menus() {
+    let _log = program_log();
     for disc in discs() {
         let meeting = TestedMeeting::new();
         let mut programs = [(); 2].map(|()| program(&disc, meeting.choice(), None));
@@ -170,11 +174,13 @@ fn two_programs_play_together_then_go_back_to_their_menus() {
                 })
             },
         );
+        drop(meeting);
     }
 }
 
 #[test]
 fn whoever_comes_from_discord_goes_to_the_party_without_being_a_friend() {
+    let _log = program_log();
     for disc in discs() {
         let meeting = TestedMeeting::new();
         let mut programs = [None, Some("title")].map(|screen| program(&disc, meeting.choice(), screen));
@@ -213,5 +219,6 @@ fn whoever_comes_from_discord_goes_to_the_party_without_being_a_friend() {
         );
         assert_eq!(pass(&programs[0]), pass(&programs[1]));
         assert_eq!(programs[1].pass, None);
+        drop(meeting);
     }
 }

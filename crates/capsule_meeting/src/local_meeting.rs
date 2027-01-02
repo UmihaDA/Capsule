@@ -36,7 +36,9 @@ impl LocalMeeting {
         let runtime = runtime.map_err(MeetingError::Thread)?;
         let (told, opened) = channel();
         let (stop, stopped) = oneshot::channel();
+        let log = tracing::dispatcher::get_default(Clone::clone);
         let thread = thread::Builder::new().name(THREAD.to_owned()).spawn(move || {
+            let _guard = tracing::dispatcher::set_default(&log);
             runtime.block_on(async {
                 let relay = match relay().await {
                     Ok(relay) => relay,

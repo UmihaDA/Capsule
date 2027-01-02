@@ -10,9 +10,8 @@ use capsule_content::library::ContentLibrary;
 use capsule_content::modification::CarriedReach;
 use capsule_rehearsal::game::memory::{list, word};
 use capsule_screen::input::ScreenButton;
-use tracing::Level;
 
-use super::online_tests::{PICTURE_TIME, program_of, start};
+use super::online_tests::{PICTURE_TIME, program_log, program_of, start};
 use super::*;
 use crate::activity::FirstActivity;
 use crate::online::tests::tested_meeting::TestedMeeting;
@@ -45,12 +44,6 @@ fn program(
     screen: &'static str,
     folder: Option<UserFolder>,
 ) -> Program {
-    // What a program cannot use is only written in the log.
-    let log = tracing_subscriber::fmt()
-        .with_max_level(Level::WARN)
-        .with_test_writer();
-    // Another test may already listen, which is as good.
-    let _ = log.try_init();
     let online = meeting.choice().clone();
     let has_started = AtomicBool::new(false);
     let loader = SessionLoader::new(move |source| {
@@ -205,9 +198,10 @@ fn files(folder: &Path) -> Vec<(String, String)> {
 
 #[test]
 fn the_mods_in_memory_come_and_go_on_the_same_screen() {
-    let meeting = TestedMeeting::new();
+    let _log = program_log();
     for (number, disc) in discs().iter().enumerate() {
         for screen in [TITLE, ONLINE] {
+            let meeting = TestedMeeting::new();
             let folder = std::env::temp_dir().join(format!("capsule_prize_{}_{number}", std::process::id()));
             let user = UserFolder::new(Some(folder.clone())).expect("a folder");
             let mut visit = Visit::new(program(disc, &meeting, screen, Some(user)));
@@ -234,6 +228,7 @@ fn the_mods_in_memory_come_and_go_on_the_same_screen() {
 
             // The campaign names the borg, and nothing tells what it is.
             let files = files(&folder);
+            drop(meeting);
             let _ = fs::remove_dir_all(&folder);
             assert!(files.iter().any(|(_, content)| content.contains(PRIZE)));
             assert!(
@@ -248,8 +243,9 @@ fn the_mods_in_memory_come_and_go_on_the_same_screen() {
 
 #[test]
 fn nothing_is_read_while_the_player_is_elsewhere() {
-    let meeting = TestedMeeting::new();
+    let _log = program_log();
     for disc in discs() {
+        let meeting = TestedMeeting::new();
         let mut visit = Visit::new(program(&disc, &meeting, GARAGE, None));
         visit.wait_until(is_at(GARAGE, true));
         visit.stay();
@@ -260,13 +256,15 @@ fn nothing_is_read_while_the_player_is_elsewhere() {
         }
         visit.wait_until(is_at(TITLE, false));
         assert!(owned(&visit.program).contains(&PRIZE.to_owned()));
+        drop(meeting);
     }
 }
 
 #[test]
 fn mods_that_cannot_be_used_are_not_tried_again() {
-    let meeting = TestedMeeting::new();
+    let _log = program_log();
     for disc in discs() {
+        let meeting = TestedMeeting::new();
         let mut visit = Visit::new(program(&disc, &meeting, TITLE, None));
         visit.wait_until(is_at(TITLE, false));
         let broken = [
@@ -284,5 +282,6 @@ fn mods_that_cannot_be_used_are_not_tried_again() {
         visit.wait_until(|program| program.refused_prizes.is_some());
         assert_eq!(visit.program.refused_prizes, Some(vec![broken]));
         assert_eq!(state(&visit.program), (TITLE.to_owned(), false));
+        drop(meeting);
     }
 }
