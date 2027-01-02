@@ -5,6 +5,7 @@
 
 # Cargo resolves every workspace manifest and its target entry points.
 !crates/*/Cargo.toml
+!crates/capsule_game/build.rs
 !crates/*/src/lib.rs
 !crates/*/src/main.rs
 !scripts/desktop/Cargo.toml
