@@ -50,7 +50,7 @@ fn program(disc: &Path, meeting: &OnlineSettings, screen: Option<&'static str>) 
     let online = meeting.clone();
     let loader = SessionLoader::new(move |source| {
         let start = start(&source.disc, &online);
-        let mut setup = start.setup(start.library());
+        let mut setup = start.initial_setup();
         if let Some(screen) = screen {
             setup.first = FirstActivity::screen(screen.parse()?);
         }
@@ -61,7 +61,9 @@ fn program(disc: &Path, meeting: &OnlineSettings, screen: Option<&'static str>) 
 
 /// A program that makes its games in some way, whose player keeps nothing on the disk.
 pub(super) fn program_of(disc: &Path, meeting: &OnlineSettings, loader: SessionLoader) -> Program {
-    let setup = setup_of(disc, meeting, loader);
+    let mut setup = setup_of(disc, meeting, loader);
+    // These players have already added their disc. The launcher tests exercise verification.
+    setup.settings.disc = Some(disc.to_path_buf());
     Program::new(setup, &painter().expect("a graphics card"), SHAPE)
 }
 

@@ -34,6 +34,7 @@ fn leave(program: &mut Program, held: &ControlPorts) -> (u32, Instant) {
     let mut now = Instant::now();
     while program.is_busy() {
         program.advance(now, held, false);
+        std::thread::sleep(Duration::from_millis(1));
         now = Instant::now();
     }
     assert_eq!(program.follow_launcher(LauncherRequest::Play), None);
@@ -74,6 +75,18 @@ fn waiting(disc: &Path) -> Program {
 
 /// A program that starts as the game does, after what comes before it or not.
 fn started(disc: &Path, is_skipped: bool) -> Program {
+    let mut setup = launcher_setup(disc, is_skipped);
+    setup.settings.disc = Some(disc.to_path_buf());
+    Program::new(setup, &painter().expect("a graphics card"), SHAPE)
+}
+
+/// A new disc still needs to pass the checksum check before the launcher can remember it.
+fn adding(disc: &Path) -> Program {
+    let setup = launcher_setup(disc, false);
+    Program::new(setup, &painter().expect("a graphics card"), SHAPE)
+}
+
+fn launcher_setup(disc: &Path, is_skipped: bool) -> ProgramSetup {
     // The player meets nobody.
     let meeting = OnlineSettings {
         relays: Some(Vec::new()),
@@ -84,20 +97,19 @@ fn started(disc: &Path, is_skipped: bool) -> Program {
         let start = start(&source.disc, &choice);
         Ok(SessionSetup {
             first: FirstActivity::screen("opening".parse()?),
-            ..start.setup(start.library())
+            ..start.initial_setup()
         })
     });
-    let setup = ProgramSetup {
+    ProgramSetup {
         launcher: LauncherSetup::tested(is_skipped),
         ..setup_of(disc, &meeting, loader)
-    };
-    Program::new(setup, &painter().expect("a graphics card"), SHAPE)
+    }
 }
 
 #[test]
 fn an_unrecognised_disc_is_remembered_only_after_consent() {
     for disc in discs() {
-        let mut program = waiting(&disc);
+        let mut program = adding(&disc);
         settle(&mut program);
         if program.waiting_disc.is_none() {
             assert_eq!(program.setup.settings.disc.as_ref(), Some(&disc));
@@ -127,9 +139,12 @@ fn an_unrecognised_disc_is_remembered_only_after_consent() {
 #[test]
 fn the_game_waits_for_the_player() {
     for disc in discs() {
-        let mut program = waiting(&disc);
+        let mut program = adding(&disc);
         assert_eq!(program.disc_state(), DiscState::Loading);
         settle(&mut program);
+        if program.waiting_disc.is_some() {
+            program.answer_warning(true);
+        }
         go_on(&mut program);
         assert!(matches!(program.disc_state(), DiscState::Ready { .. }));
         assert!(matches!(program.stage, Stage::Launcher) && program.has_menu());
@@ -149,6 +164,7 @@ fn a_room_of_the_game_is_behind_the_pages() {
         settle(&mut program);
         while program.is_busy() {
             go_on(&mut program);
+            std::thread::sleep(Duration::from_millis(1));
         }
         let room = program.launcher.shape().expect("a room");
         assert_eq!(program.picture().shape, room);
