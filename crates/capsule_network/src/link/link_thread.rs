@@ -27,8 +27,8 @@ use crate::service::{PlayerRequest, ServerAddress, ServerMessage};
 
 /// Longest time another computer takes to answer.
 const CALL_TIME: Duration = Duration::from_secs(10);
-/// Longest time spent to tell the others that the player goes.
-const FAREWELL_TIME: Duration = Duration::from_millis(300);
+/// Time allowed for remaining runtime tasks after the endpoint has closed.
+const SHUTDOWN_TIME: Duration = Duration::from_millis(300);
 /// Most things that wait to be heard, the computers that say them waiting too.
 const WAITING_EVENTS: usize = 256;
 /// Most computers that are there at once.
@@ -69,7 +69,7 @@ impl<'a> LinkThread<'a> {
         let end = match runtime {
             Ok(runtime) => {
                 let end = runtime.block_on(Self::live(entry, orders, call, news));
-                runtime.shutdown_timeout(FAREWELL_TIME);
+                runtime.shutdown_timeout(SHUTDOWN_TIME);
                 end
             }
             Err(error) => Some(LinkEnd::Unreachable(LinkError::Thread(error))),
@@ -88,29 +88,59 @@ impl<'a> LinkThread<'a> {
         call: Arc<Notify>,
         news: &'a Sender<LinkNews>,
     ) -> Option<LinkEnd> {
+        let endpoint = own_endpoint::open(EndpointPlan {
+            key: SecretKey::from_bytes(&entry.account.key.to_bytes()),
+            meeting: &entry.meeting,
+            protocols: &[PROTOCOL],
+            silence: SILENCE_TIME,
+            port: None,
+            is_listed: true,
+        });
+        let endpoint = match endpoint.await {
+            Ok(endpoint) => endpoint,
+            Err(error) => return Some(LinkEnd::Unreachable(error)),
+        };
+        Self::session(entry, endpoint, orders, call, news).await
+    }
+
+    async fn session(
+        entry: LinkEntry,
+        endpoint: Endpoint,
+        orders: &Receiver<PlayerOrder>,
+        call: Arc<Notify>,
+        news: &'a Sender<LinkNews>,
+    ) -> Option<LinkEnd> {
         let mut early = Vec::new();
+        // The player can leave during sign-in. Keep the endpoint outside the cancelled future.
         let opened = tokio::select! {
-            opened = Self::open(entry, Arc::clone(&call), news) => opened,
-            () = gone(orders, &call, &mut early) => return None,
+            opened = Self::open(entry, endpoint.clone(), Arc::clone(&call), news) => Some(opened),
+            () = gone(orders, &call, &mut early) => None,
         };
-        let mut link = match opened {
-            Ok(link) => link,
-            Err(end) => return Some(end),
+        let end = match opened {
+            Some(Ok(mut link)) => {
+                for order in early {
+                    link.hub.obey(order, link.now());
+                }
+                let end = link.run(orders).await;
+                for line in link.lines.values() {
+                    line.close(Farewell::Gone);
+                }
+                end
+            }
+            Some(Err(end)) => Some(end),
+            None => None,
         };
-        for order in early {
-            link.hub.obey(order, link.now());
-        }
-        let end = link.run(orders).await;
-        for line in link.lines.values() {
-            line.close(Farewell::Gone);
-        }
-        // Those who have not heard it find out by themselves.
-        let _ = timeout(FAREWELL_TIME, link.endpoint.close()).await;
+        endpoint.close().await;
         end
     }
 
     /// Reaches the others, unless the account cannot be used.
-    async fn open(entry: LinkEntry, call: Arc<Notify>, news: &'a Sender<LinkNews>) -> Result<Self, LinkEnd> {
+    async fn open(
+        entry: LinkEntry,
+        endpoint: Endpoint,
+        call: Arc<Notify>,
+        news: &'a Sender<LinkNews>,
+    ) -> Result<Self, LinkEnd> {
         let LinkEntry {
             meeting,
             server,
@@ -128,16 +158,6 @@ impl<'a> LinkThread<'a> {
             .map_err(|error| LinkEnd::Unreachable(error.into()))?
             .flatten();
         account.is_known |= book.is_some();
-        let endpoint = own_endpoint::open(EndpointPlan {
-            key: SecretKey::from_bytes(&account.key.to_bytes()),
-            meeting: &meeting,
-            protocols: &[PROTOCOL],
-            silence: SILENCE_TIME,
-            port: None,
-            is_listed: true,
-        });
-        let endpoint = endpoint.await;
-        let endpoint = endpoint.map_err(LinkEnd::Unreachable)?;
         let (told, events) = mpsc::channel(WAITING_EVENTS);
         let house = server.clone();
         let entered = match server {
@@ -150,14 +170,7 @@ impl<'a> LinkThread<'a> {
                 entered.map(|names| (NameKeeper::Directory(names), None))
             }
         };
-        let (names, welcome) = match entered {
-            Ok(entered) => entered,
-            Err(end) => {
-                // Nobody has been told that the player was there.
-                let _ = timeout(FAREWELL_TIME, endpoint.close()).await;
-                return Err(end);
-            }
-        };
+        let (names, welcome) = entered?;
         // The friends follow the account from one computer to another.
         let friends_there = welcome.as_ref().map(|welcome| welcome.friends.clone());
         let book = friends_there.or(book).unwrap_or_default();
@@ -485,4 +498,67 @@ async fn reach(endpoint: Endpoint, peer: PublicKey, places: Vec<SocketAddr>, tol
     };
     // Nobody waits for it when the player has gone.
     let _ = told.send(event).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::channel;
+
+    use capsule_meeting::LocalMeeting;
+
+    use super::*;
+    use crate::account::AccountKey;
+    use crate::fingerprint::Fingerprint;
+    use crate::friend::Occupation;
+    use crate::link::AccountChoice;
+    use crate::meeting::MeetingPlace;
+    use crate::party::MemberNote;
+
+    #[tokio::test]
+    async fn leaving_during_sign_in_closes_the_endpoint() {
+        let local = LocalMeeting::open().expect("a local relay");
+        let meeting = MeetingPlace::new(&[local.relay()], &local.directory()).expect("local addresses");
+        let name = "Alice".parse().expect("a name");
+        let password = "a password".parse().expect("a password");
+        let key = AccountKey::new(&name, &password).expect("a test account");
+        let endpoint = own_endpoint::open(EndpointPlan {
+            key: SecretKey::from_bytes(&key.to_bytes()),
+            meeting: &meeting,
+            protocols: &[PROTOCOL],
+            silence: SILENCE_TIME,
+            port: None,
+            is_listed: true,
+        })
+        .await
+        .expect("an endpoint");
+        let entry = LinkEntry {
+            meeting,
+            server: None,
+            account: AccountChoice {
+                name,
+                key,
+                is_new: true,
+                is_known: false,
+            },
+            friends: None,
+            fingerprint: Fingerprint {
+                version: "0.1.0".parse().expect("a version"),
+                sources: 1,
+                disc: "1a2b3c4d".parse().expect("a disc"),
+                content: 1,
+            },
+            occupation: Occupation {
+                activity: "party".parse().expect("a label"),
+                is_ready: true,
+            },
+            note: MemberNote::default(),
+        };
+        let (orders, receiver) = channel();
+        let (news, _) = channel();
+        drop(orders);
+        let end =
+            LinkThread::session(entry, endpoint.clone(), &receiver, Arc::new(Notify::new()), &news).await;
+        assert!(end.is_none());
+        assert!(endpoint.is_closed());
+    }
 }
