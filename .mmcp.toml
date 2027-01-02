@@ -1,0 +1,23 @@
+project_uuid = "01a2d59b-588d-71ed-81f5-c6770241da03"
+project_slug = "capsule"
+project_remote_only = true
+
+[[sync.remotes]]
+kind = "direct-git"
+name = "capsule-mmcp"
+url = "ssh://git@github.com/UmihaDA/capsule-mmcp.git"
+auth = "none"
+group = "01a2d59b-588d-71ed-81f5-c6770241da03"
+default = true
+include_in_push_all = true
+
+[subscriptions]
+no_default_global = false
+auto_detect_languages = false
+languages = ["rust"]
+groups = ["019f6823-37b9-7eb2-ac95-c6b4210923e9"]
+memories = [
+    "019d9567-748a-73c3-afc4-546e976ea1e0:git/commit-msg-hook-tool",
+    "019d9567-748a-73c3-afc4-546e976ea1e0:memory-hygiene/project-initialization",
+]
+tags = []
