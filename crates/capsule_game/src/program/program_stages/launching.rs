@@ -10,7 +10,7 @@ use super::{Program, ProgramRequest, Stage};
 use crate::activity::{FirstActivity, SessionSetup};
 use crate::input::ControlPorts;
 use crate::launcher::{DiscState, LauncherRequest};
-use crate::program::{FileQuestion, LoadingPurpose};
+use crate::program::LoadingPurpose;
 
 /// What the first screen of a game is told when it follows what the player saw before the game.
 const FOLLOWS_LAUNCHER: &str = "follows_launcher";
@@ -66,7 +66,7 @@ impl Program {
     pub(super) fn follow_launcher(&mut self, request: LauncherRequest) -> Option<ProgramRequest> {
         match request {
             LauncherRequest::Play => self.launcher.start(),
-            LauncherRequest::ChooseDisc => return Some(ProgramRequest::ChooseFile(FileQuestion::Disc)),
+            LauncherRequest::ChooseDisc => return self.choose_disc(),
             LauncherRequest::Retry => {
                 if let Some(disc) = self.setup.disc.clone() {
                     self.load(disc);
@@ -96,7 +96,8 @@ impl Program {
         let mut choices = self.wanted_content().clone();
         choices.modifications.extend(changes);
         if let Some(disc) = self.setup.disc.clone() {
-            self.load_with(disc, choices);
+            let verify = self.setup.settings.disc.as_ref() != Some(&disc);
+            self.load_with(disc, choices, verify);
         } else {
             self.setup.settings.content = choices;
             self.remember();

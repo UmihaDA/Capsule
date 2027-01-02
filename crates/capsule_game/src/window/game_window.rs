@@ -68,6 +68,8 @@ pub struct GameWindow {
     /// What counts the pictures of a second for the player to read them.
     counter: PictureCounter,
     program: Program,
+    /// The system sends one event per file in a drop.
+    dropped_discs: Vec<PathBuf>,
     /// The settings the window follows at the moment.
     display: DisplaySettings,
     /// Whether the window was maximised before it covered the display.
@@ -111,6 +113,7 @@ impl GameWindow {
             counter: PictureCounter::default(),
             controls: Controls::new(setup.bindings)?,
             program: Program::new(setup.program, &painter, surface.size()),
+            dropped_discs: Vec::new(),
             game: GamePicture::default(),
             window,
             painter,
@@ -172,7 +175,9 @@ impl GameWindow {
                     .point(Some(Vec2::new(position.x as f32, position.y as f32)));
             }
             WindowEvent::CursorLeft { .. } => self.program.point(None),
-            WindowEvent::DroppedFile(disc) if self.program.takes_disc() => self.program.load(disc.clone()),
+            WindowEvent::DroppedFile(disc) if self.program.takes_disc() => {
+                self.dropped_discs.push(disc.clone())
+            }
             WindowEvent::Focused(is_focused) => self.controls.focus(*is_focused),
             _ => {}
         }
@@ -220,6 +225,9 @@ impl GameWindow {
     /// Fails when the graphics card fails.
     pub fn draw(&mut self) -> anyhow::Result<PictureOutcome> {
         self.painter.graphics.check()?;
+        if !self.dropped_discs.is_empty() {
+            self.program.add_discs(std::mem::take(&mut self.dropped_discs));
+        }
         // The display asks for the next picture here, which is what makes the pictures regular.
         let frame = self.surface.next_frame(&self.painter.graphics);
         let begun = Instant::now();

@@ -81,7 +81,7 @@ mod tests {
     use super::*;
 
     fn unknown(game_id: &str) -> Option<DiscRefusal> {
-        let known = vec!["GG4J08".to_owned(), "GG4P08".to_owned()];
+        let known = vec!["GG4E08".to_owned(), "GG4J08".to_owned(), "GG4P08".to_owned()];
         DiscRefusal::of(&LibraryError::Import(ImportError::UnknownDisc {
             game_id: game_id.to_owned(),
             known,
@@ -91,7 +91,7 @@ mod tests {
     #[test]
     fn another_edition_is_not_another_game() {
         let text = |game_id| unknown(game_id).map(|refusal| refusal.text);
-        assert_eq!(text("GG4E08"), Some("disc_other_edition"));
+        assert_eq!(text("GG4X08"), Some("disc_other_edition"));
         assert_eq!(text("GALE01"), Some("disc_other_game"));
     }
 

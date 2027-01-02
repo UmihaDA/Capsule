@@ -95,6 +95,36 @@ fn started(disc: &Path, is_skipped: bool) -> Program {
 }
 
 #[test]
+fn an_unrecognised_disc_is_remembered_only_after_consent() {
+    for disc in discs() {
+        let mut program = waiting(&disc);
+        settle(&mut program);
+        if program.waiting_disc.is_none() {
+            assert_eq!(program.setup.settings.disc.as_ref(), Some(&disc));
+            continue;
+        }
+        assert!(program.ready.is_none());
+        assert!(program.setup.settings.disc.is_none());
+        program.answer_warning(false);
+        assert!(program.waiting_disc.is_none());
+        assert!(program.setup.disc.is_none());
+        assert!(program.setup.settings.disc.is_none());
+        program.load(disc.clone());
+        settle(&mut program);
+        assert!(program.waiting_disc.is_some());
+        program.answer_warning(true);
+        assert_eq!(program.setup.settings.disc.as_ref(), Some(&disc));
+        assert!(program.ready.is_some());
+        program.load(disc.clone());
+        settle(&mut program);
+        assert!(program.waiting_disc.is_some());
+        program.answer_warning(false);
+        assert_eq!(program.setup.settings.disc.as_ref(), Some(&disc));
+        assert!(program.ready.is_some());
+    }
+}
+
+#[test]
 fn the_game_waits_for_the_player() {
     for disc in discs() {
         let mut program = waiting(&disc);

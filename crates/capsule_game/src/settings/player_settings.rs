@@ -17,6 +17,9 @@ pub struct PlayerSettings {
     /// Disc image of the player.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub disc: Option<PathBuf>,
+    /// Images, folders and archives to offer on the next change of edition.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub disc_sources: Vec<PathBuf>,
     /// Languages the player prefers, or nothing for those of the system.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub languages: Vec<String>,
@@ -123,6 +126,7 @@ mod tests {
     fn settings_are_the_same_once_read_back() {
         let settings = PlayerSettings {
             disc: Some(PathBuf::from("disc.iso")),
+            disc_sources: vec!["disc.iso".into(), "collection.zip".into()],
             languages: vec!["fr".to_owned()],
             save: SaveNumber::try_from(2).expect("a number"),
             display: DisplaySettings {

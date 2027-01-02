@@ -22,6 +22,8 @@ pub(super) struct Loading {
 pub(super) enum LoadingPurpose {
     /// To play with a disc and with some mods and additions, which are remembered once they can be used.
     Disc {
+        /// Sent before the background loader finishes, only when confirmation is needed.
+        warning: std::sync::mpsc::Receiver<super::disc_check::DiscWarning>,
         /// The disc.
         disc: PathBuf,
         /// The mods and the additions.

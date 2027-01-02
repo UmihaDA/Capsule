@@ -96,7 +96,7 @@ impl<'a> CapturedProgram<'a> {
             let request = self.show(&mut game, &picture);
             if let Some(file) = picture.file {
                 let question: FileQuestion = asked.take().context("the program asks no file")?;
-                let choose = |_: &_| Ok(Pending::start(CHOOSER, move || Some(file))?);
+                let choose = |_: &_| Ok(Pending::start(CHOOSER, move || vec![file])?);
                 self.program.follow_choice(question, choose);
             }
             match request {
