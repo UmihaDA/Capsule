@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use capsule_content::definition::{DefinitionKind, TextDefinition};
+use capsule_content::definition::DefinitionKind;
 use capsule_content::layer::DefinitionKey;
 use capsule_content::library::ContentLibrary;
 use capsule_content::modification::ModificationSet;
@@ -206,9 +206,9 @@ fn with_editor(name: &str, test: impl Fn(&mut EditedScript)) {
 #[test]
 fn the_scripts_have_a_mod_in_every_language() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let texts = fs::read_to_string(root.join("content/definitions/texts/interface.toml")).expect("the texts");
-    let texts: TextDefinition = toml::from_str(&texts).expect("valid texts");
-    let names = &texts.0["my_changes"].0;
+    let texts = ContentLibrary::shipped_texts(&root.join("content")).expect("the texts");
+    let interface = key(DefinitionKind::Text, "interface");
+    let names = &texts[&interface.id].0["my_changes"].0;
     assert!(!names.is_empty());
     for (language, name) in names {
         let named = EditedMod::named(name, Path::new("mods"), &ModificationSet::default());
